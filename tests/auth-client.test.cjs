@@ -156,6 +156,87 @@ test('refresh fails closed when IndexedDB coordination is unavailable', async ()
   try { assert.equal(await refreshAccessToken(), null); assert.equal(calls, 0); }
   finally { navigator.locks = locks; useRealLock = false; axios.post = originalPost; }
 });
+
+test('refresh recovers an abandoned lease when Web Locks prove the tab is gone', async () => {
+  data.clear();
+  storage.saveSession(user(1, 1, 'original'));
+  const originalLock = authLock.withIndexedDbAuthLock;
+  const originalReset = authLock.resetAbandonedLease;
+  const originalLocks = navigator.locks;
+  const originalPost = axios.post;
+  let lockCalls = 0;
+  let resetCalls = 0;
+  authLock.withIndexedDbAuthLock = async operation => {
+    if (lockCalls++ === 0) throw new authLock.AuthLockError('abandoned');
+    return operation();
+  };
+  authLock.resetAbandonedLease = async () => { resetCalls++; return true; };
+  navigator.locks = {
+    request: async (_name, options, callback) => {
+      const fn = typeof options === 'function' ? options : callback;
+      return fn(typeof options === 'function' ? undefined : { name: 'poultry-prophet-auth-refresh' });
+    },
+  };
+  axios.post = async () => ({ data: user(1, 1, 'recovered') });
+  try {
+    assert.equal(await refreshAccessToken(), 'recovered');
+    assert.equal(resetCalls, 1);
+    assert.equal(storage.isAuthRequired(), false);
+  } finally {
+    authLock.withIndexedDbAuthLock = originalLock;
+    authLock.resetAbandonedLease = originalReset;
+    navigator.locks = originalLocks;
+    axios.post = originalPost;
+  }
+});
+
+test('automatic lease recovery never retries an uncertain refresh cookie', async () => {
+  data.clear();
+  storage.saveSession(user(1, 1, 'original'));
+  storage.markRefreshUncertain();
+  const originalLock = authLock.withIndexedDbAuthLock;
+  const originalReset = authLock.resetAbandonedLease;
+  const originalLocks = navigator.locks;
+  const originalPost = axios.post;
+  let locks = 0;
+  let posts = 0;
+  authLock.withIndexedDbAuthLock = async operation => {
+    if (locks++ === 0) throw new authLock.AuthLockError('abandoned');
+    return operation();
+  };
+  authLock.resetAbandonedLease = async () => true;
+  navigator.locks = { request: async (_name, options, callback) =>
+    (typeof options === 'function' ? options : callback)(typeof options === 'function' ? undefined : { name: 'poultry-prophet-auth-refresh' }) };
+  axios.post = async () => { posts++; throw new Error('uncertain cookie was reused'); };
+  try {
+    assert.equal(await refreshAccessToken(), null);
+    assert.equal(posts, 0);
+    assert.equal(storage.isAuthRequired(), true);
+    assert.ok(storage.getStoredUser(), 'offline identity remains available');
+  } finally {
+    authLock.withIndexedDbAuthLock = originalLock;
+    authLock.resetAbandonedLease = originalReset;
+    navigator.locks = originalLocks;
+    axios.post = originalPost;
+  }
+});
+
+test('an abandoned lease without Web Locks requires guarded recovery', async () => {
+  data.clear();
+  storage.saveSession(user(1, 1, 'original'));
+  const originalLock = authLock.withIndexedDbAuthLock;
+  const originalLocks = navigator.locks;
+  authLock.withIndexedDbAuthLock = async () => { throw new authLock.AuthLockError('abandoned'); };
+  navigator.locks = undefined;
+  try {
+    assert.equal(await refreshAccessToken(), null);
+    assert.equal(storage.isAuthRequired(), true);
+  } finally {
+    authLock.withIndexedDbAuthLock = originalLock;
+    navigator.locks = originalLocks;
+  }
+});
+
 function unauthorized(config) {
   return new axios.AxiosError('Unauthorized', 'ERR_BAD_REQUEST', config, undefined, { status: 401, data: {}, headers: {}, config });
 }
@@ -167,8 +248,11 @@ test('an orphaned uncertain refresh requires sign-in without replaying the cooki
   storage.markRefreshUncertain();
   const originalLock = authLock.withIndexedDbAuthLock;
   const originalPost = axios.post;
+  const originalLocks = navigator.locks;
   let refreshCalls = 0;
   authLock.withIndexedDbAuthLock = async () => { throw new authLock.AuthLockError('abandoned'); };
+  navigator.locks = { request: async (_name, options, callback) =>
+    typeof options === 'function' ? options() : callback(null) };
   axios.post = async () => { refreshCalls++; };
   apiClient.defaults.adapter = async config => { throw unauthorized(config); };
   try {
@@ -178,19 +262,38 @@ test('an orphaned uncertain refresh requires sign-in without replaying the cooki
     assert.equal(storage.getSessionScope(), scope);
     assert.ok(storage.getStoredUser());
     assert.equal(refreshCalls, 0);
-  } finally { authLock.withIndexedDbAuthLock = originalLock; axios.post = originalPost; }
+  } finally { authLock.withIndexedDbAuthLock = originalLock; navigator.locks = originalLocks; axios.post = originalPost; }
 });
 
-test('an abandoned lock without uncertain refresh does not discard a valid session', async () => {
+test('an unavailable lock does not treat another tab’s in-flight refresh as orphaned', async () => {
   data.clear();
   storage.saveSession(user(1, 1, 'original'));
+  storage.markRefreshUncertain();
   const originalLock = authLock.withIndexedDbAuthLock;
-  authLock.withIndexedDbAuthLock = async () => { throw new authLock.AuthLockError('abandoned'); };
+  const originalPost = axios.post;
+  let posts = 0;
+  authLock.withIndexedDbAuthLock = async () => { throw new authLock.AuthLockError('unavailable'); };
+  axios.post = async () => { posts++; };
   try {
     assert.equal(await refreshAccessToken(), null);
     assert.equal(storage.isAuthRequired(), false);
-    assert.equal(storage.getToken(), 'original');
-  } finally { authLock.withIndexedDbAuthLock = originalLock; }
+    assert.equal(storage.isRefreshUncertain(), true);
+    assert.equal(posts, 0);
+  } finally { authLock.withIndexedDbAuthLock = originalLock; axios.post = originalPost; }
+});
+
+test('an abandoned lock retains offline identity when guarded recovery is unavailable', async () => {
+  data.clear();
+  storage.saveSession(user(1, 1, 'original'));
+  const originalLock = authLock.withIndexedDbAuthLock;
+  const originalLocks = navigator.locks;
+  authLock.withIndexedDbAuthLock = async () => { throw new authLock.AuthLockError('abandoned'); };
+  navigator.locks = undefined;
+  try {
+    assert.equal(await refreshAccessToken(), null);
+    assert.equal(storage.isAuthRequired(), true);
+    assert.ok(storage.getStoredUser());
+  } finally { authLock.withIndexedDbAuthLock = originalLock; navigator.locks = originalLocks; }
 });
 
 test('an old request is never retried using a different user or farm', async () => {

@@ -44,6 +44,7 @@ export function VaccinationPlanCard({ batch, canEditSchedule, canReviewLegacy }:
   const create = useCreateVaccinationProgram();
   const [programId, setProgramId] = useState("");
   const [showCreate, setShowCreate] = useState(false);
+  const [editorBaseline, setEditorBaseline] = useState<{ replace: boolean; expectedPlan: Array<Pick<VaccinationPlanItem, "id" | "status">> } | null>(null);
   const [name, setName] = useState("");
   const [steps, setSteps] = useState<DraftStep[]>(initialSteps);
   const [error, setError] = useState("");
@@ -52,13 +53,14 @@ export function VaccinationPlanCard({ batch, canEditSchedule, canReviewLegacy }:
   const hasUnlinkedOpen = (plan ?? []).some((item) => item.status === "SCHEDULED" && !item.farmProductId);
   const canChangeSchedule = canEditSchedule && (canReviewLegacy || !hasUnlinkedOpen);
   const recordedVaccines = useMemo(() => (recordedInputs ?? []).filter((input) => input.productType === "VACCINE"), [recordedInputs]);
+  const expectedPlan = (plan ?? []).filter((item) => item.status !== "CANCELLED").map(({ id, status }) => ({ id, status }));
 
   async function assignSelected(id: number) {
     try { const saved = await assign.mutateAsync({ batchId: batch.id, body: { programId: id } }); toast.success("queued" in saved ? "Schedule saved on this phone; it will sync when online." : "Vaccination schedule added to this batch"); return true; }
     catch (err) { setError(err instanceof ApiError ? err.message : "Could not assign the schedule."); return false; }
   }
-  async function replaceSelected(id: number) {
-    try { const saved = await replace.mutateAsync({ batchId: batch.id, body: { programId: id } }); toast.success("queued" in saved ? "Schedule saved on this phone; it will sync when online." : "Vaccination schedule updated"); return true; }
+  async function replaceSelected(id: number, baseline: Array<Pick<VaccinationPlanItem, "id" | "status">>) {
+    try { const saved = await replace.mutateAsync({ batchId: batch.id, body: { programId: id }, expectedPlan: baseline }); toast.success("queued" in saved ? "Schedule saved on this phone; it will sync when online." : "Vaccination schedule updated"); return true; }
     catch (err) { setError(err instanceof ApiError ? err.message : "Could not change the schedule."); return false; }
   }
   function updateStep(key: string, changes: Partial<DraftStep>) { setSteps((current) => current.map((step) => step.key === key ? { ...step, ...changes } : step)); }
@@ -66,6 +68,7 @@ export function VaccinationPlanCard({ batch, canEditSchedule, canReviewLegacy }:
   function removeStep(key: string) { setSteps((current) => current.length <= 1 ? current : current.filter((step) => step.key !== key)); }
   function openScheduleEditor() {
     setError("");
+    setEditorBaseline({ replace: hasPlan, expectedPlan });
     if (hasPlan) {
       setName("Updated farm schedule");
       const editableItems = (plan ?? []).filter((item) => item.status === "SCHEDULED");
@@ -82,15 +85,16 @@ export function VaccinationPlanCard({ batch, canEditSchedule, canReviewLegacy }:
   async function createAndAssign(event: FormEvent) {
     event.preventDefault(); setError("");
     if (!name.trim()) return setError("Add a name for this vaccination schedule.");
+    if (!editorBaseline) return setError("Open the current vaccination schedule before changing it.");
     const normalized = steps.map((step) => ({ ...step, ageNumber: Number(step.age) }));
     if (normalized.some((step) => !step.farmProductId || !step.vaccineName.trim() || !Number.isInteger(step.ageNumber) || step.ageNumber < 0)) return setError("Choose an inventory vaccine and a valid age for every step.");
     try {
-      const created = await create.mutateAsync({ body: { name: name.trim(), items: normalized.map((step) => ({ vaccineName: step.vaccineName.trim(), farmProductId: step.farmProductId, ageOffsetValue: step.ageNumber, ageOffsetUnit: step.unit, reminderLeadDays: 1 })) }, batchId: batch.id, replace: hasPlan });
+      const created = await create.mutateAsync({ body: { name: name.trim(), items: normalized.map((step) => ({ vaccineName: step.vaccineName.trim(), farmProductId: step.farmProductId, ageOffsetValue: step.ageNumber, ageOffsetUnit: step.unit, reminderLeadDays: 1 })) }, batchId: batch.id, replace: editorBaseline.replace, ...(editorBaseline.replace ? { expectedPlan: editorBaseline.expectedPlan } : {}) });
       if ("queued" in created) {
         toast.success("Schedule saved on this phone; it will sync when online.");
         setShowCreate(false); setName(""); setSteps(initialSteps()); return;
       }
-      if (!(hasPlan ? await replaceSelected(created.id) : await assignSelected(created.id))) return;
+      if (!(editorBaseline.replace ? await replaceSelected(created.id, editorBaseline.expectedPlan) : await assignSelected(created.id))) return;
       setShowCreate(false); setName(""); setSteps(initialSteps());
     } catch (err) { setError(err instanceof ApiError ? err.message : "Could not create the schedule."); }
   }

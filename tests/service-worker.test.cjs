@@ -12,6 +12,10 @@ function worker(version = 'build-one', stores = new Map()) {
   let calls = [];
   let body = 'fresh';
   let status = 200;
+  const failedPaths = new Set();
+  const stalledPaths = new Set();
+  let activeRequests = 0, maxActiveRequests = 0;
+  let fetchDelay = 0;
   const lifecycleCalls = { skipWaiting: 0, claim: 0 };
   const key = request => typeof request === 'string' || request instanceof URL ? new URL(request, origin).href : request.url;
   const caches = {
@@ -21,6 +25,7 @@ function worker(version = 'build-one', stores = new Map()) {
       return {
         async match(request) { return store.get(key(request))?.clone(); },
         async put(request, response) { store.set(key(request), response.clone()); },
+        async keys() { return [...store.keys()].map(url => ({ url })); },
         async addAll(urls) { for (const url of urls) store.set(key(url), new Response(`precache ${url}`)); },
       };
     },
@@ -33,14 +38,25 @@ function worker(version = 'build-one', stores = new Map()) {
     addEventListener(type, handler) { handlers[type] = handler; },
     skipWaiting: async () => { lifecycleCalls.skipWaiting++; }, clients: { claim: async () => { lifecycleCalls.claim++; } },
   };
-  const fetch = async request => {
+  const fetch = async (request, options = {}) => {
     calls.push(key(request));
     if (!online) throw new TypeError('offline');
-    return new Response(body, { status });
+    activeRequests++;
+    maxActiveRequests = Math.max(maxActiveRequests, activeRequests);
+    try {
+      if (fetchDelay) await new Promise(resolve => setTimeout(resolve, fetchDelay));
+      if (stalledPaths.has(new URL(key(request)).pathname)) await new Promise((_, reject) => {
+        if (options.signal?.aborted) return reject(new Error('aborted'));
+        options.signal?.addEventListener('abort', () => reject(new Error('aborted')), { once: true });
+      });
+      if (failedPaths.has(new URL(key(request)).pathname)) return new Response('unavailable', { status: 503 });
+      if (['/offline', '/icon.svg'].includes(new URL(key(request)).pathname)) return new Response(`precache ${new URL(key(request)).pathname}`);
+      return new Response(body, { status });
+    } finally { activeRequests--; }
   };
-  vm.runInNewContext(fs.readFileSync('public/sw.js', 'utf8'), { self, caches, fetch, URL, Response, Promise });
+  vm.runInNewContext(fs.readFileSync('public/sw.js', 'utf8'), { self, caches, fetch, URL, Response, Promise, AbortController, setTimeout, clearTimeout });
   return {
-    stores, calls, lifecycleCalls, set online(value) { online = value; }, set body(value) { body = value; }, set status(value) { status = value; },
+    stores, calls, lifecycleCalls, failedPaths, stalledPaths, get maxActiveRequests() { return maxActiveRequests; }, set fetchDelay(value) { fetchDelay = value; }, set online(value) { online = value; }, set body(value) { body = value; }, set status(value) { status = value; },
     async lifecycle(type) { let pending; handlers[type]?.({ waitUntil(promise) { pending = promise; } }); await pending; },
     async request(path, options = {}) {
       const request = { url: new URL(path, origin).href, method: 'GET', mode: 'cors', ...options };
@@ -56,7 +72,8 @@ function registration(buildId, { environment = 'production', registrations = [],
   const navigationBuildId = require('next/dist/client/navigation-build-id');
   navigationBuildId.setNavigationBuildId(buildId);
   const source = ts.transpileModule(fs.readFileSync('components/service-worker-registration.tsx', 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX } }).outputText;
-  const registration = { active: { state: "activated" }, installing: null, addEventListener() {} };
+  const registration = { active: { state: "activated", scriptURL: `${origin}/sw.js?version=${encodeURIComponent(buildId)}` }, installing: null, addEventListener() {} };
+  cacheApi = { open: async () => ({ match: async () => new Response(JSON.stringify({ complete: true })) }), ...cacheApi };
   const context = {
     exports: {}, process: { env: { NODE_ENV: environment } },
     window: { location: { origin }, caches: cacheApi }, caches: cacheApi,
@@ -64,7 +81,7 @@ function registration(buildId, { environment = 'production', registrations = [],
     console, URL,
     require(name) {
       if (name === 'react') return { useEffect: fn => fn() };
-      if (name === 'sonner') return { toast: { error() {}, info: (...args) => notifications.push(args) } };
+      if (name === 'sonner') return { toast: { error: (...args) => notifications.push(args), info: (...args) => notifications.push(args) } };
       if (name === '@/components/locale-provider') return { useLocale: () => ({ t: key => key }) };
       if (name === 'next/dist/client/navigation-build-id') return navigationBuildId;
       throw new Error(`Unexpected import ${name}`);
@@ -117,6 +134,69 @@ test('fingerprinted Next assets are cache-first while navigations are network-fi
 test('offline navigation uses offline page for an uncached route', async () => {
   const sw = worker(); await sw.lifecycle('install'); sw.online = false;
   assert.equal(await (await sw.request('/unknown', { mode: 'navigate' })).text(), 'precache /offline');
+});
+
+test('a newly installed worker prepares the task page before it activates', async () => {
+  const sw = worker();
+  sw.body = 'task page from this build';
+  await sw.lifecycle('install');
+  sw.online = false;
+  assert.equal(await (await sw.request('/tasks', { mode: 'navigate' })).text(), 'task page from this build');
+});
+
+test('an updated batch route is not marked ready if a required asset cannot be saved', async () => {
+  const stores = new Map();
+  const old = worker('build-one', stores);
+  old.body = 'old batch';
+  await old.request('/batches/123', { mode: 'navigate' });
+  const current = worker('build-two', stores);
+  current.body = '<h1>new batch</h1><script src="/_next/static/chunks/bbbbbbbb.js"></script>';
+  current.failedPaths.add('/_next/static/chunks/bbbbbbbb.js');
+  await current.lifecycle('install');
+  const response = current.stores.get('poultry-prophet-shell-build-two').get(`${origin}/.offline-preparation-status`);
+  assert.ok(response, 'the new app must have a preparation status to check');
+  const status = await response.clone().json();
+  assert.equal(status.complete, false, 'the app must be able to warn before a user goes offline');
+  current.online = false;
+  assert.equal(await (await current.request('/batches/123', { mode: 'navigate' })).text(), 'precache /offline');
+});
+
+test('preparing many remembered batches bounds requests and reuses shared assets on activation', async () => {
+  const stores = new Map();
+  const old = worker('build-one', stores);
+  for (let id = 1; id <= 5; id++) await old.request(`/batches/${id}`, { mode: 'navigate' });
+  const current = worker('build-two', stores);
+  current.body = '<h1>current build</h1><script src="/_next/static/chunks/aaaaaaaa.js"></script>';
+  current.fetchDelay = 5;
+  await current.lifecycle('install');
+  const afterInstall = current.calls.length;
+  await current.lifecycle('activate');
+  assert.ok(current.maxActiveRequests <= 3, `too many simultaneous requests: ${current.maxActiveRequests}`);
+  assert.equal(current.calls.filter(url => url.endsWith('/_next/static/chunks/aaaaaaaa.js')).length, 1);
+  assert.equal(current.calls.length, afterInstall, 'activation should reuse successfully prepared routes');
+});
+
+test('a stalled batch download cannot leave an update installing indefinitely', async () => {
+  const stores = new Map();
+  const old = worker('build-one', stores);
+  await old.request('/batches/123', { mode: 'navigate' });
+  const current = worker('build-two', stores);
+  current.stalledPaths.add('/batches/123');
+  await Promise.race([
+    current.lifecycle('install'),
+    new Promise((_, reject) => setTimeout(() => reject(new Error('installation did not finish')), 6000)),
+  ]);
+  current.online = false;
+  assert.equal(await (await current.request('/batches/123', { mode: 'navigate' })).text(), 'precache /offline');
+});
+
+test('a stalled offline fallback fails installation rather than hanging forever', async () => {
+  const sw = worker();
+  sw.stalledPaths.add('/offline');
+  await assert.rejects(Promise.race([
+    sw.lifecycle('install'),
+    new Promise((_, reject) => setTimeout(() => reject(new Error('installation did not finish')), 6000)),
+  ]), /offline fallback unavailable/);
 });
 
 test('worker lifecycle never takes over an open page or deletes its deployment assets', async () => {
@@ -196,4 +276,13 @@ test('an already controlled page is not asked to reload when its update waits', 
   registration('next-install', { controller: { scriptURL: `${origin}/sw.js?version=previous` }, notifications });
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(notifications.length, 0);
+});
+
+test('the app warns online when its current deployment could not prepare every remembered page', async () => {
+  const notifications = [];
+  const cacheApi = { open: async () => ({ match: async () => new Response(JSON.stringify({ complete: false })) }) };
+  registration('incomplete', { cacheApi, notifications });
+  await new Promise(resolve => setImmediate(resolve));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(notifications.some(([message]) => message === 'status.offlinePagesIncomplete'), true);
 });

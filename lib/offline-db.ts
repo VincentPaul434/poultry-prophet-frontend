@@ -1,6 +1,6 @@
 "use client";
 
-import type { Batch, BatchDashboardItem, BatchEvent, BatchOverview, FarmProduct, OfflineBootstrap, SelectionSession, SelectionReviewPayload } from "./types";
+import type { Batch, BatchDashboardItem, BatchEvent, BatchOverview, Farm, FarmProduct, OfflineBootstrap, SelectionSession, SelectionReviewPayload } from "./types";
 
 export class OfflineStorageError extends Error {
   constructor(message: string, readonly code: string) {
@@ -22,7 +22,8 @@ export type OutboxStatus =
   | "RETRY_WAIT"
   | "AUTH_REQUIRED"
   | "CONFLICT"
-  | "REJECTED";
+  | "REJECTED"
+  | "ARCHIVED";
 
 export interface OutboxOperation {
   operationId: string;
@@ -43,7 +44,10 @@ export interface OutboxOperation {
   lastErrorMessage?: string;
   leaseOwner?: string;
   leaseUntil?: number;
+  archivedAt?: string;
 }
+
+export type ActiveOutboxOperation = OutboxOperation & { status: Exclude<OutboxStatus, "ARCHIVED"> };
 
 export interface StoredBatchSnapshot {
   key: string;
@@ -266,6 +270,7 @@ export async function claimOutboxOperations(userId: number, farmId: number, owne
   const items = await requestResult(store.index("byUserFarm").getAll([userId, farmId])) as OutboxOperation[];
   const heads = new Map<number, OutboxOperation>();
   for (const item of items.sort((a, b) => a.sequence - b.sequence)) {
+    if (item.status === "ARCHIVED") continue;
     if (!heads.has(item.batchId)) heads.set(item.batchId, item);
   }
   const selected = [...heads.values()].filter((item) => item.status === "PENDING"
@@ -314,8 +319,26 @@ export async function listOutbox(userId: number, farmId: number) {
   const tx = db.transaction([OUTBOX_STORE], "readonly");
   const all = await requestResult(tx.objectStore(OUTBOX_STORE).getAll()) as OutboxOperation[];
   await transactionDone(tx);
-  return all.filter((item) => item.userId === userId && item.farmId === farmId)
+  return all.filter((item): item is ActiveOutboxOperation => item.userId === userId && item.farmId === farmId && item.status !== "ARCHIVED")
     .sort((a, b) => a.sequence - b.sequence);
+}
+
+export async function listArchivedSchedules(userId: number, farmId: number) {
+  const db = await openDatabase();
+  const tx = db.transaction([OUTBOX_STORE], "readonly");
+  const all = await requestResult(tx.objectStore(OUTBOX_STORE).index("byUserFarm").getAll([userId, farmId])) as OutboxOperation[];
+  await transactionDone(tx);
+  return all.filter((item) => item.status === "ARCHIVED" && item.entityType === "VACCINATION_SCHEDULE")
+    .sort((a, b) => b.sequence - a.sequence);
+}
+
+export async function listArchivedCopies(userId: number, farmId: number) {
+  const db = await openDatabase();
+  const tx = db.transaction([OUTBOX_STORE], "readonly");
+  const all = await requestResult(tx.objectStore(OUTBOX_STORE).index("byUserFarm").getAll([userId, farmId])) as OutboxOperation[];
+  await transactionDone(tx);
+  return all.filter((item) => item.status === "ARCHIVED" && (item.entityType === "VACCINATION_SCHEDULE" || item.entityType === "TASK_STATUS" || item.entityType === "DAILY_RECORD"))
+    .sort((a, b) => b.sequence - a.sequence);
 }
 
 export async function getQueuedPopulationDelta(userId: number, farmId: number, batchId: number) {
@@ -383,6 +406,102 @@ export async function retryOutboxIssues(userId: number, farmId: number) {
   return issues.length;
 }
 
+/** Old servers rejected handler schedules before processing them. Only that
+ * specific rejection is safe to put back in the queue without editing it. */
+export function canRetryRejectedSchedulePermission(item: OutboxOperation) {
+  const action = item.payload.action;
+  const replacing = action === "REPLACE" || (action === "CREATE_AND_ASSIGN" && item.payload.replace === true);
+  return item.status === "REJECTED"
+    && item.entityType === "VACCINATION_SCHEDULE"
+    && item.lastErrorMessage === "Only farm managers can sync selection sessions or vaccination schedules"
+    && (action === "ASSIGN" || action === "REPLACE" || action === "CREATE_AND_ASSIGN")
+    && (!replacing || Array.isArray(item.payload.expectedPlan));
+}
+
+export async function retryRejectedSchedulePermission(operationId: string, userId: number, farmId: number) {
+  const db = await openDatabase();
+  const tx = db.transaction([OUTBOX_STORE], "readwrite");
+  const store = tx.objectStore(OUTBOX_STORE);
+  const existing = await requestResult(store.get(operationId)) as OutboxOperation | undefined;
+  if (!existing || existing.userId !== userId || existing.farmId !== farmId || !canRetryRejectedSchedulePermission(existing)) {
+    await transactionDone(tx);
+    throw new Error("This schedule is no longer available to retry.");
+  }
+  store.put({ ...existing, status: "PENDING", attemptCount: 0, nextAttemptAt: undefined,
+    lastAttemptAt: undefined, lastErrorCode: undefined, lastErrorMessage: undefined,
+    leaseOwner: undefined, leaseUntil: undefined });
+  await transactionDone(tx);
+  emitChanged();
+}
+
+/** A user can explicitly stop sending only a schedule whose outcome needs review.
+ * The original intent remains on this device rather than being deleted. */
+export function canArchiveUnverifiableSchedule(item: OutboxOperation) {
+  if (item.entityType !== "VACCINATION_SCHEDULE") return false;
+  const replacing = item.payload.action === "REPLACE"
+    || (item.payload.action === "CREATE_AND_ASSIGN" && item.payload.replace === true);
+  const oldPermissionError = item.status === "REJECTED" && replacing && !Array.isArray(item.payload.expectedPlan)
+    && item.lastErrorMessage === "Only farm managers can sync selection sessions or vaccination schedules";
+  const checkedConflict = item.status === "CONFLICT" && (item.lastErrorMessage === "This older offline schedule cannot be checked against the current schedule. Ask a manager to review it."
+    || item.lastErrorMessage === "The vaccination schedule changed after this record was saved. Ask a manager to review it.");
+  return oldPermissionError || checkedConflict;
+}
+
+export async function archiveUnverifiableSchedule(operationId: string, userId: number, farmId: number) {
+  const db = await openDatabase();
+  const tx = db.transaction([OUTBOX_STORE], "readwrite");
+  const store = tx.objectStore(OUTBOX_STORE);
+  const existing = await requestResult(store.get(operationId)) as OutboxOperation | undefined;
+  if (!existing || existing.userId !== userId || existing.farmId !== farmId || !canArchiveUnverifiableSchedule(existing)) {
+    await transactionDone(tx);
+    throw new Error("This schedule is no longer available to archive.");
+  }
+  store.put({ ...existing, status: "ARCHIVED", archivedAt: new Date().toISOString(), leaseOwner: undefined, leaseUntil: undefined });
+  await transactionDone(tx);
+  emitChanged();
+}
+
+/** Keep the handler's message readable when a removed or inaccessible task cannot sync. */
+export function canArchiveRejectedTaskStatus(item: OutboxOperation) {
+  return item.entityType === "TASK_STATUS" && item.status === "REJECTED"
+    && typeof item.payload.taskId === "number" && Number.isSafeInteger(item.payload.taskId) && item.payload.taskId > 0
+    && item.lastErrorMessage === `Task ${item.payload.taskId} not found`;
+}
+
+export async function archiveRejectedTaskStatus(operationId: string, userId: number, farmId: number) {
+  const db = await openDatabase();
+  const tx = db.transaction([OUTBOX_STORE], "readwrite");
+  const store = tx.objectStore(OUTBOX_STORE);
+  const existing = await requestResult(store.get(operationId)) as OutboxOperation | undefined;
+  if (!existing || existing.userId !== userId || existing.farmId !== farmId || !canArchiveRejectedTaskStatus(existing)) {
+    await transactionDone(tx);
+    throw new Error("This task update is no longer available to archive.");
+  }
+  store.put({ ...existing, status: "ARCHIVED", archivedAt: new Date().toISOString(), leaseOwner: undefined, leaseUntil: undefined });
+  await transactionDone(tx);
+  emitChanged();
+}
+
+/** Only an explicitly rejected duplicate date may be kept as a local review copy. */
+export function canArchiveDuplicateMeasurement(item: OutboxOperation) {
+  return item.entityType === "DAILY_RECORD" && item.status === "CONFLICT"
+    && item.lastErrorMessage === "A measurement already exists for this batch and date; review the queued record.";
+}
+
+export async function archiveDuplicateMeasurement(operationId: string, userId: number, farmId: number) {
+  const db = await openDatabase();
+  const tx = db.transaction([OUTBOX_STORE], "readwrite");
+  const store = tx.objectStore(OUTBOX_STORE);
+  const existing = await requestResult(store.get(operationId)) as OutboxOperation | undefined;
+  if (!existing || existing.userId !== userId || existing.farmId !== farmId || !canArchiveDuplicateMeasurement(existing)) {
+    await transactionDone(tx);
+    throw new Error("This measurement is no longer available to keep for review.");
+  }
+  store.put({ ...existing, status: "ARCHIVED", archivedAt: new Date().toISOString(), leaseOwner: undefined, leaseUntil: undefined });
+  await transactionDone(tx);
+  emitChanged();
+}
+
 export type DeathObservation = "SIGNS" | "NO_SIGNS" | "UNKNOWN";
 
 /** Only an unstructured legacy death rejected for missing observation is editable here. */
@@ -442,6 +561,15 @@ export async function getOfflineBootstrap(userId: number, farmId: number) {
   const result = await requestResult(tx.objectStore(FIELD_STORE).get(`${userId}:${farmId}`)) as StoredOfflineBootstrap | undefined;
   await transactionDone(tx);
   return result?.data ?? null;
+}
+
+export async function removeDeletedTaskSnapshot(userId: number, farmId: number, taskId: number) {
+  const db = await openDatabase();
+  const tx = db.transaction([FIELD_STORE], "readwrite");
+  const store = tx.objectStore(FIELD_STORE);
+  const snapshot = await requestResult(store.get(`${userId}:${farmId}`)) as StoredOfflineBootstrap | undefined;
+  if (snapshot) store.put({ ...snapshot, data: { ...snapshot.data, tasks: snapshot.data.tasks.filter((task) => task.id !== taskId) } });
+  await transactionDone(tx);
 }
 
 export async function updateOutboxOperation(operationId: string, patch: Partial<OutboxOperation>) {
@@ -705,6 +833,22 @@ export async function commitSyncedSelectionSession(operation: OutboxOperation, s
     updatedAt: serverTime,
   };
   await upsertSelectionSessionSnapshot(userId, farmId, batchId, updated);
+}
+
+export async function saveFarmProfileSnapshot(userId: number, farmId: number, farm: Farm) {
+  if (farm.id !== farmId) throw new Error("Farm profile does not match the signed-in farm");
+  const db = await openDatabase();
+  const tx = db.transaction([META_STORE], "readwrite");
+  tx.objectStore(META_STORE).put({ key: `farmProfile:${userId}:${farmId}`, value: farm });
+  await transactionDone(tx);
+}
+
+export async function getFarmProfileSnapshot(userId: number, farmId: number): Promise<Farm | null> {
+  const db = await openDatabase();
+  const tx = db.transaction([META_STORE], "readonly");
+  const result = await requestResult(tx.objectStore(META_STORE).get(`farmProfile:${userId}:${farmId}`)) as { value?: Farm } | undefined;
+  await transactionDone(tx);
+  return result?.value?.id === farmId ? result.value : null;
 }
 
 export async function setLastSuccessfulSync(userId: number, farmId: number, value: string) {

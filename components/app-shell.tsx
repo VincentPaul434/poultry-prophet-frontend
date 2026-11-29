@@ -12,6 +12,7 @@ import { useFarmAlerts, useFarmAlertSummary } from "@/hooks/use-analytics";
 import { useIncubationAttention } from "@/hooks/use-incubation-attention";
 import { useFarmRealtime } from "@/hooks/use-farm-realtime";
 import { useFarm } from "@/hooks/use-farm";
+import { useNetworkStatus } from "@/hooks/use-network-status";
 import { useReleaseVersion } from "@/hooks/use-version";
 import { getFarmDisplayName } from "@/lib/farm-display";
 import { getBatchIdFromPathname, getLoggingHref, getLoggingOriginForPathname, LOGGING_ORIGINS } from "@/lib/logging-navigation";
@@ -99,6 +100,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const { data: incubationAttention } = useIncubationAttention(!!user && !authRequired);
   const previousAlerts = useRef<{ farmId: number | null; ids: Set<number> } | null>(null);
   const farm = useFarm(!!user && user.farmId != null);
+  const isOnline = useNetworkStatus();
   const release = useReleaseVersion(!!user);
   const [logoutDialogOpen, setLogoutDialogOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
@@ -149,6 +151,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     farmId: user?.farmId,
     isError: farm.isError,
     authRequired,
+    offline: !isOnline,
+    offlineLabel: t("farm.offlineNotSaved"),
   });
   const frontendVersion = process.env.NEXT_PUBLIC_APP_VERSION ?? "0.1.0-validation";
   const frontendEnvironment = process.env.NEXT_PUBLIC_APP_ENVIRONMENT ?? "local";

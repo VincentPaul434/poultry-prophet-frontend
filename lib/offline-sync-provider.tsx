@@ -28,6 +28,7 @@ import {
   setLastSuccessfulSync,
   updateClaimedOutboxOperation,
   type OfflineEntityType,
+  type ActiveOutboxOperation,
   type OutboxOperation,
   type OutboxStatus,
 } from "./offline-db";
@@ -40,7 +41,7 @@ export interface SyncSnapshot {
   pendingCount: number;
   issueCount: number;
   syncingCount: number;
-  items: OutboxOperation[];
+  items: ActiveOutboxOperation[];
   lastSuccessfulSync: string | null;
   storageAvailable: boolean;
 }
