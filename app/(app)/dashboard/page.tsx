@@ -3,9 +3,12 @@
 import Link from "next/link";
 import { useState } from "react";
 import {
+  Activity,
   AlertCircle,
   AlertTriangle,
   ArchiveRestore,
+  ArrowUpRight,
+  CheckCircle2,
   ChevronRight,
   ClipboardCheck,
   ClipboardList,
@@ -41,7 +44,7 @@ import { FarmOnboardingBanner } from "@/components/farm-onboarding-banner";
 import { getLoggingHref, LOGGING_ORIGINS } from "@/lib/logging-navigation";
 import { useLocale } from "@/components/locale-provider";
 import { BatchMetricStrip, type BatchMetricStripItem } from "@/components/dashboard/batch-metric-strip";
-import { PageContainer, PageHeader } from "@/components/page-header";
+import { PageContainer } from "@/components/page-header";
 import { formatTaskDeadline } from "@/components/tasks/handler-task-ui";
 import { ArchivedBatchDeleteAction } from "@/components/archived-batch-delete-action";
 import {
@@ -109,23 +112,85 @@ export default function DashboardPage() {
   const openTasks = handlerTaskQueue.data?.pages.flatMap((page) => page.items).slice(0, 2) ?? [];
   const taskCount = handlerTaskSummary?.now ?? handlerTaskQueue.data?.pages[0]?.totalItems ?? 0;
   const activeBatchCount = (dashboardItems ?? []).filter(({ batch }) => batch.status === "ACTIVE").length;
+  const attentionBatches = (dashboardItems ?? []).filter(batchNeedsAttention);
   const needsAttention = visibleBatches.filter(batchNeedsAttention);
   const allGood = visibleBatches.filter((item) => !batchNeedsAttention(item));
-  const needsAttentionCount = dashboardItems ? dashboardItems.filter(batchNeedsAttention).length : null;
+  const needsAttentionCount = dashboardItems ? attentionBatches.length : null;
   const openTaskCount = taskSummary?.open ?? null;
+  const firstName = user?.fullName?.trim().split(/\s+/)[0] ?? "there";
+  const priorityItem = attentionBatches[0] ?? null;
+  const priorityHref = priorityItem
+    ? `/batches/${priorityItem.batch.id}`
+    : openTaskCount && openTaskCount > 0
+      ? "/tasks"
+      : "#batches";
+  const priorityLabel = priorityItem
+    ? `Open ${priorityItem.batch.name}`
+    : openTaskCount && openTaskCount > 0
+      ? t("dashboard.viewAllTasks")
+      : "Review batches";
 
   return (
-    <PageContainer className="space-y-5 sm:space-y-10">
-      <PageHeader
-        data-testid="dashboard-sticky-header"
-        title={t("dashboard.pageTitle")}
-        variant="ledger"
-        description={dashboardItems ? `${t("dashboard.activeBatches")}: ${activeBatchCount}` : t("dashboard.loadingBatches")}
-        action={<CreateBatchDialog className="w-full sm:w-auto" />}
-      />
+    <PageContainer className="dashboard-page space-y-6 sm:space-y-8">
+      <header className="dashboard-hero" data-testid="dashboard-sticky-header">
+        <div className="dashboard-hero__topline">
+          <span className="dashboard-eyebrow">Morning handoff</span>
+          <span className="dashboard-hero__date">{activeBatchCount} active {activeBatchCount === 1 ? "batch" : "batches"}</span>
+        </div>
+        <div className="dashboard-hero__main">
+          <div className="min-w-0 max-w-2xl">
+            <h1 className="dashboard-hero__title">{t("dashboard.goodMorning")}, {firstName}</h1>
+            <p className="dashboard-hero__description">A clear read on today’s records, tasks, and anything that needs a second look.</p>
+          </div>
+          <CreateBatchDialog className="w-full sm:w-auto" />
+        </div>
+        <div className="dashboard-hero__footer">
+          <div className="flex min-w-0 items-center gap-2">
+            {needsAttentionCount === 0 ? <CheckCircle2 className="size-4 shrink-0 text-success" aria-hidden="true" /> : <AlertTriangle className="size-4 shrink-0 text-warning-ink" aria-hidden="true" />}
+            <span className="truncate text-sm font-semibold">
+              {needsAttentionCount == null ? "Checking the farm pulse…" : needsAttentionCount === 0 ? "No batches need attention" : `${formatCount(needsAttentionCount)} ${needsAttentionCount === 1 ? "batch needs" : "batches need"} attention`}
+            </span>
+          </div>
+          <span className="dashboard-hero__hint">Recorded observations, not automatic diagnoses.</span>
+        </div>
+      </header>
+
+      <section className="dashboard-command-grid" aria-label="Farm status">
+        <div className={cn("dashboard-next-action", priorityItem && "dashboard-next-action--attention")}>
+          <div className="dashboard-card-kicker"><Activity className="size-4" aria-hidden="true" />Next action</div>
+          <div className="mt-5 min-w-0">
+            <h2 className="dashboard-next-action__title">{priorityItem ? `${priorityItem.batch.name} needs a closer look` : openTaskCount && openTaskCount > 0 ? "There is work waiting" : "Keep the rhythm steady"}</h2>
+            <p className="dashboard-next-action__description">{priorityItem ? getAttentionReason(priorityItem) : openTaskCount && openTaskCount > 0 ? `${formatCount(openTaskCount)} open ${openTaskCount === 1 ? "task is" : "tasks are"} ready in the task list.` : "No active alerts or count issues are waiting right now."}</p>
+          </div>
+          <Link href={priorityHref} className="dashboard-next-action__link">{priorityLabel}<ArrowUpRight className="size-4" aria-hidden="true" /></Link>
+        </div>
+        <div className="dashboard-pulse">
+          <div className="flex items-start justify-between gap-3">
+            <div>
+              <p className="dashboard-card-kicker"><ClipboardCheck className="size-4" aria-hidden="true" />Operational pulse</p>
+              <p className="mt-1 text-xs text-muted-foreground">Live farm snapshot</p>
+            </div>
+            <span className="dashboard-pulse__mark" aria-hidden="true" />
+          </div>
+          <dl className="dashboard-pulse__grid">
+            <div><dt>Active batches</dt><dd>{dashboardItems ? formatCount(activeBatchCount) : "—"}</dd></div>
+            <div><dt>Needs attention</dt><dd className={needsAttentionCount ? "text-warning-ink" : undefined}>{needsAttentionCount == null ? "—" : formatCount(needsAttentionCount)}</dd></div>
+            <div><dt>Open tasks</dt><dd>{openTaskCount == null ? "—" : formatCount(openTaskCount)}</dd></div>
+          </dl>
+        </div>
+      </section>
 
       {dashboardItems && dashboardItems.length > 0 && (
-        <div className="ledger-toolbar flex w-full min-w-0 flex-col gap-2 sm:flex-row sm:items-center sm:justify-center">
+        <section id="batches" className="space-y-4" aria-labelledby="dashboard-batches-heading">
+          <div className="dashboard-section-heading">
+            <div>
+              <p className="dashboard-eyebrow">Farm records</p>
+              <h2 id="dashboard-batches-heading" className="dashboard-section-title">Your batches</h2>
+              <p className="mt-1 text-sm text-muted-foreground">Open a batch to review its history or record the next event.</p>
+            </div>
+            <span className="dashboard-section-count">{formatCount(dashboardItems.length)} total</span>
+          </div>
+          <search className="ledger-toolbar flex w-full min-w-0 flex-col gap-2 sm:flex-row sm:items-center sm:justify-start">
           <div className="ledger-search relative min-w-0 border border-foreground/10 transition-colors focus-within:border-ring/60 sm:w-64 sm:flex-none lg:w-72">
             <Search className="pointer-events-none absolute left-4 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
             <span id="dashboard-search-help" className="sr-only">{t("dashboard.searchHelp")}</span>
@@ -139,24 +204,20 @@ export default function DashboardPage() {
             />
           </div>
           <NativeSelect aria-label={t("dashboard.filterLabel")} value={stageFilter} onChange={(event) => { setStageFilter(event.target.value); setVisibleCount(PAGE_SIZE); }} className="ledger-filter w-full sm:w-44" selectClassName="h-11 rounded-full border-0 bg-[var(--ledger-card)] px-3 pr-9 text-sm shadow-none focus-visible:ring-2 focus-visible:ring-ring/40"><option value="all">{t("dashboard.allStages")}</option>{Array.from(new Set(dashboardItems.map(({ batch }) => batch.stageName))).map((stage) => <option key={stage} value={stage}>{stageDisplayName(stage)}</option>)}</NativeSelect>
-        </div>
+          </search>
+        </section>
       )}
-
-      <DashboardSummaryStrip
-        needsAttentionCount={needsAttentionCount}
-        openTaskCount={openTaskCount}
-      />
 
       <FarmOnboardingBanner />
       <PendingInvitesBanner />
 
       {!isManager && taskCount > 0 && (
-        <section className="overflow-hidden rounded-2xl border bg-card" aria-labelledby="dashboard-today-tasks">
+        <section className="dashboard-task-card" aria-labelledby="dashboard-today-tasks">
           <div className="flex items-center justify-between gap-3 px-4 py-3">
             <h2 id="dashboard-today-tasks" className="text-sm font-bold">{t("dashboard.todayTasks")}</h2>
             <Badge variant="secondary" className="tabular-nums">{taskCount}</Badge>
           </div>
-          <div className="divide-y border-t">
+          <div className="divide-y border-t border-border/70">
             {openTasks.map((task) => {
               const deadline = formatTaskDeadline(task, t("dashboard.overdue"), t("dashboard.today"), t("dashboard.noDueDate"));
               return (
@@ -183,7 +244,7 @@ export default function DashboardPage() {
 
       {/* Loading skeletons */}
       {isLoading && (
-        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+        <div className="dashboard-batch-grid grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
           {Array.from({ length: 2 }).map((_, i) => (
             <Skeleton key={i} className="h-40 rounded-2xl" />
           ))}
@@ -203,9 +264,9 @@ export default function DashboardPage() {
 
       {/* Empty state */}
       {dashboardItems && dashboardItems.length === 0 && (
-        <Card className="border-dashed shadow-none">
+        <Card className="dashboard-empty-card border-dashed shadow-none">
           <CardContent className="flex flex-col items-center gap-4 p-8 text-center sm:p-14">
-            <div className="text-5xl">🐔</div>
+            <div className="flex size-12 items-center justify-center rounded-2xl bg-primary/10 text-primary"><Activity className="size-6" aria-hidden="true" /></div>
             <CardTitle className="text-base">
               {user?.farmId == null ? t("dashboard.joinFarm") : t("dashboard.noBatches")}
             </CardTitle>
@@ -221,7 +282,7 @@ export default function DashboardPage() {
 
       {/* Batch cards */}
       {dashboardItems && dashboardItems.length > 0 && (
-        <div className="space-y-5">
+        <div className="dashboard-batch-grid space-y-5">
           {visibleBatches.length === 0 && (
             <Card className="border-dashed shadow-none">
               <CardContent className="p-8 text-center text-sm text-muted-foreground">
@@ -229,8 +290,8 @@ export default function DashboardPage() {
               </CardContent>
             </Card>
           )}
-          {needsAttention.length > 0 && <section aria-labelledby="needs-attention-heading" className="space-y-3 sm:space-y-4"><h2 id="needs-attention-heading" className="ledger-section-heading">Needs attention</h2><div className="grid gap-4 sm:grid-cols-2">{needsAttention.map((item) => <BatchCard key={item.batch.id} item={item} isManager={isManager} />)}</div></section>}
-          {allGood.length > 0 && <section aria-labelledby="no-batch-alerts-heading" className="space-y-3 sm:space-y-4"><h2 id="no-batch-alerts-heading" className="ledger-section-heading">No active alerts or count issues</h2><div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">{allGood.map((item) => <BatchCard key={item.batch.id} item={item} isManager={isManager} />)}</div></section>}
+          {needsAttention.length > 0 && <section aria-labelledby="needs-attention-heading" className="space-y-3 sm:space-y-4"><div className="flex items-end justify-between gap-3"><h2 id="needs-attention-heading" className="ledger-section-heading">Needs attention</h2><span className="dashboard-section-count">{formatCount(needsAttention.length)} shown</span></div><div className="grid gap-4 sm:grid-cols-2">{needsAttention.map((item) => <BatchCard key={item.batch.id} item={item} isManager={isManager} />)}</div></section>}
+          {allGood.length > 0 && <section aria-labelledby="no-batch-alerts-heading" className="space-y-3 sm:space-y-4"><div className="flex items-end justify-between gap-3"><h2 id="no-batch-alerts-heading" className="ledger-section-heading">All batches</h2><span className="dashboard-section-count">No active alerts or count issues</span></div><div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">{allGood.map((item) => <BatchCard key={item.batch.id} item={item} isManager={isManager} />)}</div></section>}
           {visibleCount < filteredBatches.length && (
             <div className="flex justify-center border-t pt-4">
               <Button
@@ -251,31 +312,6 @@ export default function DashboardPage() {
   );
 }
 
-function DashboardSummaryStrip({
-  needsAttentionCount,
-  openTaskCount,
-}: {
-  needsAttentionCount: number | null;
-  openTaskCount: number | null;
-}) {
-  const items = [
-    { label: "Needs attention", value: needsAttentionCount, icon: AlertTriangle, iconClassName: "text-warning" },
-    { label: "Open tasks", value: openTaskCount, icon: ClipboardCheck, iconClassName: "text-primary" },
-  ];
-
-  return (
-    <div className="grid grid-cols-2 gap-3" aria-label="Dashboard summary" data-testid="dashboard-summary">
-      {items.map(({ label, value, icon: Icon, iconClassName }) => (
-        <div key={label} className="grid min-h-20 min-w-0 grid-cols-[minmax(0,1fr)_auto] content-between gap-x-2 gap-y-1 rounded-xl bg-primary/5 px-3 py-3 sm:px-4">
-          <p className="min-w-0 text-sm font-semibold leading-4 [overflow-wrap:anywhere]">{label}</p>
-          <Icon className={cn("size-5 shrink-0 sm:size-6", iconClassName)} strokeWidth={1.8} aria-hidden="true" />
-          <p className="col-span-2 text-2xl font-bold leading-none tabular-nums">{value == null ? "—" : formatCount(value)}</p>
-        </div>
-      ))}
-    </div>
-  );
-}
-
 function ArchivedBatches({ batches }: { batches: import("@/lib/types").Batch[] }) {
   const restore = useRestoreBatch();
   return <section className="space-y-3 border-t pt-5">
@@ -286,6 +322,14 @@ function ArchivedBatches({ batches }: { batches: import("@/lib/types").Batch[] }
 
 function formatCount(value: number) {
   return new Intl.NumberFormat().format(value);
+}
+
+function getAttentionReason({ batch, summary }: BatchDashboardItem) {
+  if (batch.populationStatus === "RECONCILIATION_REQUIRED") {
+    return "The recorded bird count needs reconciliation before it can be trusted.";
+  }
+  const alertCount = summary.activeAlertCount;
+  return `${formatCount(alertCount)} active ${alertCount === 1 ? "alert is" : "alerts are"} waiting in this batch record.`;
 }
 
 function alertAttentionText(
