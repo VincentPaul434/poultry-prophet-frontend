@@ -6,7 +6,7 @@ import { Suspense, useCallback, useEffect, useMemo, useRef, useState, type FormE
 import { CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, ClipboardList, Eye, Filter, Loader2, Plus, Search, SlidersHorizontal, Syringe, X } from "lucide-react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { toast } from "sonner";
-import { useCloseTask, useHandlerTaskQueueSummary, useTaskHistory, useTaskPage, useTaskPageInfinite, useTaskQueue, useTaskSummary, useCreateTask, useUpdateTaskStatus } from "@/hooks/use-operations";
+import { useCloseTask, useDeleteTask, useHandlerTaskQueueSummary, useTaskHistory, useTaskPage, useTaskPageInfinite, useTaskQueue, useTaskSummary, useCreateTask, useUpdateTaskStatus } from "@/hooks/use-operations";
 import { useAuth } from "@/lib/auth-context";
 import { useHandlers } from "@/hooks/use-reference";
 import { useBatches } from "@/hooks/use-batches";
@@ -94,6 +94,7 @@ function TasksPageContent() {
   const [searchInput, setSearchInput] = useState(() => searchParams.get("q") ?? "");
   const [selectedTask, setSelectedTask] = useState<HandlerTask | null>(null);
   const [closeTarget, setCloseTarget] = useState<HandlerTask | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<HandlerTask | null>(null);
   const [assignmentMode, setAssignmentMode] = useState<TaskAssignmentMode>("ALL_HANDLERS");
   const [title, setTitle] = useState("");
   const [instructions, setInstructions] = useState("");
@@ -190,9 +191,9 @@ function TasksPageContent() {
     }
   }
 
-  async function markDone(task: HandlerTask) {
+  async function markDone(task: HandlerTask, note?: string | null) {
     try {
-      await update.mutateAsync({ id: task.id, batchId: task.batchId, body: { status: "COMPLETED" } });
+      await update.mutateAsync({ id: task.id, batchId: task.batchId, body: { status: "COMPLETED", note } });
       setSelectedTask(null);
       toast.success("Task marked done");
     } catch (updateError) {
@@ -226,6 +227,18 @@ function TasksPageContent() {
   function requestClose(task: HandlerTask) {
     closeTaskDetails(false);
     setCloseTarget(task);
+  }
+
+  const remove = useDeleteTask();
+  async function deleteTask() {
+    if (!deleteTarget) return;
+    try {
+      await remove.mutateAsync(deleteTarget.id);
+      setDeleteTarget(null);
+      toast.success(t("tasks.deleteSuccess"));
+    } catch (error) {
+      toast.error(error instanceof Error && error.message === "OFFLINE_TASK_DELETE" ? t("tasks.deleteOnline") : error instanceof ApiError ? error.message : displayText("Could not delete the task."));
+    }
   }
 
   async function submitClose(reasonCode: string, reason: string | null) {
@@ -268,9 +281,17 @@ function TasksPageContent() {
         onRetry={() => { void handlerQueueQuery.refetch(); void handlerSummaryQuery.refetch(); }}
       />}
       {isManager
-        ? <TaskDetailDialog task={activeTask} open={activeTask != null} isManager handlerNames={handlerNames} history={taskHistory} pending={update.isPending} onOpenChange={closeTaskDetails} onDone={markDone} onCloseTask={requestClose} />
-        : <HandlerTaskDetailDialog task={activeTask} open={activeTask != null} batchName={activeTask?.batchId == null ? "Farm-wide" : batchNames.get(activeTask?.batchId ?? -1) ?? `Batch ${activeTask?.batchId}`} pending={update.isPending} onOpenChange={closeTaskDetails} onDone={markDone} />}
+        ? <TaskDetailDialog task={activeTask} open={activeTask != null} isManager handlerNames={handlerNames} history={taskHistory} pending={update.isPending} onOpenChange={closeTaskDetails} onDone={markDone} onCloseTask={requestClose} onDelete={(task) => { closeTaskDetails(false); setDeleteTarget(task); }} />
+        : <HandlerTaskDetailDialog key={activeTask?.id ?? "none"} task={activeTask} open={activeTask != null} batchName={activeTask?.batchId == null ? "Farm-wide" : batchNames.get(activeTask?.batchId ?? -1) ?? `Batch ${activeTask?.batchId}`} pending={update.isPending} onOpenChange={closeTaskDetails} onDone={markDone} />}
       <CloseTaskDialog key={`${closeTarget?.id ?? "none"}-${closeTarget?.sourceType === "VACCINATION_PLAN" ? "vaccination" : "task"}`} task={closeTarget} open={closeTarget != null} pending={close.isPending} vaccinationOrphan={closeTarget?.sourceType === "VACCINATION_PLAN"} onOpenChange={(open) => { if (!open) setCloseTarget(null); }} onSubmit={submitClose} />
+      <Dialog open={deleteTarget != null} onOpenChange={(open) => { if (!open && !remove.isPending) setDeleteTarget(null); }}>
+        <DialogContent className="w-[calc(100%-2rem)] sm:max-w-md">
+          <DialogHeader><DialogTitle>{t("tasks.deleteConfirm")}</DialogTitle><DialogDescription>{t("tasks.deleteExplanation")}</DialogDescription></DialogHeader>
+          <p className="font-semibold break-words">{deleteTarget?.title}</p>
+          {deleteTarget?.sourceType === "VACCINATION_PLAN" && <p className="text-sm text-muted-foreground">{t("tasks.deleteVaccination")}</p>}
+          <DialogFooter><Button type="button" variant="outline" disabled={remove.isPending} onClick={() => setDeleteTarget(null)}>{t("common.cancel")}</Button><Button type="button" variant="destructive" disabled={remove.isPending} onClick={() => void deleteTask()}>{t("tasks.delete")}</Button></DialogFooter>
+        </DialogContent>
+      </Dialog>
     </PageContainer>
   );
 }
@@ -582,7 +603,7 @@ function TaskSummaryBar({ summary, filters, onFilter }: { summary?: TaskSummaryR
   return <div aria-label="Task summaries" className="flex snap-x snap-proximity gap-2 overflow-x-auto overscroll-x-contain pb-1 sm:grid sm:grid-cols-5 sm:overflow-visible sm:pb-0">{items.map((item) => { const active = filters.view === item.view && filters.dueBucket === item.dueBucket; return <Button variant="outline" key={item.label} type="button" aria-pressed={active} onClick={() => onFilter(active ? { view: "ALL", dueBucket: "ALL" } : { view: item.view, dueBucket: item.dueBucket })} className={`h-auto min-h-20 w-36 min-w-0 shrink-0 snap-start flex-col items-start justify-center gap-1 rounded-xl p-3 text-left whitespace-normal shadow-none sm:w-auto ${active ? "border-primary bg-primary/5" : "border-border bg-card hover:border-primary/50"}`}><span className="text-xs font-medium text-muted-foreground">{item.label}</span><span className="text-xl font-bold tabular-nums">{item.value}</span></Button>; })}</div>;
 }
 
-function TaskDetailDialog({ task, open, isManager, handlerNames, history, pending, onOpenChange, onDone, onCloseTask }: { task: HandlerTask | null; open: boolean; isManager: boolean; handlerNames: Map<number, string>; history?: TaskStatusHistory[]; pending: boolean; onOpenChange: (open: boolean) => void; onDone: (task: HandlerTask) => void; onCloseTask: (task: HandlerTask) => void }) {
+function TaskDetailDialog({ task, open, isManager, handlerNames, history, pending, onOpenChange, onDone, onCloseTask, onDelete }: { task: HandlerTask | null; open: boolean; isManager: boolean; handlerNames: Map<number, string>; history?: TaskStatusHistory[]; pending: boolean; onOpenChange: (open: boolean) => void; onDone: (task: HandlerTask) => void; onCloseTask: (task: HandlerTask) => void; onDelete: (task: HandlerTask) => void }) {
   const { display: displayText } = useDisplayLocale();
   const { t } = useLocale();
   if (!task) return null;
@@ -591,7 +612,7 @@ function TaskDetailDialog({ task, open, isManager, handlerNames, history, pendin
   const cancelled = task.status === "CANCELLED";
   const assignedTo = task.sourceType === "SELECTION_REVIEW_FOLLOWUP" ? "Manager and handlers" : task.assignmentScope === "HANDLER" ? handlerNames.get(task.assignedHandlerId ?? -1) ?? `Handler #${task.assignedHandlerId}` : "All handlers";
   const closure = history?.slice().reverse().find((item) => item.status === "CANCELLED");
-  return <Dialog open={open} onOpenChange={onOpenChange}><DialogContent className="max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] overflow-y-auto sm:max-w-lg"><DialogHeader><DialogTitle>{task.title}</DialogTitle><DialogDescription>{displayText("Task information and completion history.")}</DialogDescription></DialogHeader><div className="space-y-4"><div className="flex flex-wrap gap-2"><Badge variant={cancelled ? "secondary" : task.overdue ? "secondary" : completed ? "secondary" : "outline"}>{cancelled ? t("tasks.closedStatus") : task.overdue ? `${t("tasks.overdueSince")} ${task.dueAt ? new Date(task.dueAt).toLocaleDateString([], { dateStyle: "medium" }) : ""}` : completed ? t("tasks.done") : task.status.replace("_", " ")}</Badge><Badge variant="secondary">{task.priority}</Badge>{task.pendingSync && <Badge variant="outline">{displayText("Waiting to sync")}</Badge>}</div><dl className="grid grid-cols-2 gap-3 text-sm"><div><dt className="text-xs text-muted-foreground">{displayText("Assigned to")}</dt><dd className="font-medium">{assignedTo}</dd></div><div><dt className="text-xs text-muted-foreground">{displayText("Due")}</dt><dd className="font-medium">{due}</dd></div><div><dt className="text-xs text-muted-foreground">{displayText("Scope")}</dt><dd className="font-medium">{task.batchId == null ? "Farm-wide" : `Batch #${task.batchId}`}</dd></div><div><dt className="text-xs text-muted-foreground">{displayText("Created")}</dt><dd className="font-medium">{new Date(task.createdAt).toLocaleString()}</dd></div>{task.completedAt && <div><dt className="text-xs text-muted-foreground">{displayText("Completed")}</dt><dd className="font-medium">{new Date(task.completedAt).toLocaleString()}{task.completedBy != null ? ` · ${handlerNames.get(task.completedBy) ?? `User #${task.completedBy}`}` : ""}</dd></div>}{cancelled && <div><dt className="text-xs text-muted-foreground">{displayText("Closed")}</dt><dd className="font-medium">{new Date(task.updatedAt).toLocaleString()}{closure?.changedBy != null ? ` · Manager #${closure.changedBy}` : ""}</dd></div>}<div><dt className="text-xs text-muted-foreground">{displayText("Source")}</dt><dd className="font-medium">{task.sourceType === "VACCINATION_PLAN" ? "Vaccination schedule" : task.sourceType === "SELECTION_REVIEW_FOLLOWUP" ? "Review follow-up" : task.sourceType ?? "Manual task"}</dd></div></dl>{task.instructions && <div className="rounded-xl border bg-muted/20 p-3 text-sm whitespace-pre-wrap"><p className="mb-1 text-xs font-semibold text-muted-foreground">{displayText("Instructions")}</p>{task.instructions}</div>}{task.completionNote && <div className="rounded-xl border bg-muted/20 p-3 text-sm whitespace-pre-wrap"><p className="mb-1 text-xs font-semibold text-muted-foreground">{cancelled ? t("tasks.closeReason") : "Completion note"}</p>{task.completionNote}</div>}</div><DialogFooter><Button type="button" variant="outline" onClick={() => onOpenChange(false)}>{t("common.back")}</Button>{isManager && !completed && !cancelled && task.sourceType === "VACCINATION_PLAN" && <VaccinationManagerAction task={task} onOrphanClose={() => { onOpenChange(false); onCloseTask(task); }} />}{isManager && !completed && !cancelled && task.sourceType !== "VACCINATION_PLAN" && <Button type="button" disabled={pending} onClick={() => { onOpenChange(false); onCloseTask(task); }}>{t("tasks.closeAction")}</Button>}{(!isManager || task.sourceType === "SELECTION_REVIEW_FOLLOWUP") && !completed && !cancelled && task.sourceType !== "VACCINATION_PLAN" && <Button type="button" disabled={pending || task.pendingSync} onClick={() => onDone(task)}><CheckCircle2 className="size-4" />{t("tasks.markDone")}</Button>}</DialogFooter></DialogContent></Dialog>;
+  return <Dialog open={open} onOpenChange={onOpenChange}><DialogContent className="max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] overflow-y-auto sm:max-w-lg"><DialogHeader><DialogTitle>{task.title}</DialogTitle><DialogDescription>{displayText("Task information and completion history.")}</DialogDescription></DialogHeader><div className="space-y-4"><div className="flex flex-wrap gap-2"><Badge variant={cancelled ? "secondary" : task.overdue ? "secondary" : completed ? "secondary" : "outline"}>{cancelled ? t("tasks.closedStatus") : task.overdue ? `${t("tasks.overdueSince")} ${task.dueAt ? new Date(task.dueAt).toLocaleDateString([], { dateStyle: "medium" }) : ""}` : completed ? t("tasks.done") : task.status.replace("_", " ")}</Badge><Badge variant="secondary">{task.priority}</Badge>{task.pendingSync && <Badge variant="outline">{displayText("Waiting to sync")}</Badge>}</div><dl className="grid grid-cols-2 gap-3 text-sm"><div><dt className="text-xs text-muted-foreground">{displayText("Assigned to")}</dt><dd className="font-medium">{assignedTo}</dd></div><div><dt className="text-xs text-muted-foreground">{displayText("Due")}</dt><dd className="font-medium">{due}</dd></div><div><dt className="text-xs text-muted-foreground">{displayText("Scope")}</dt><dd className="font-medium">{task.batchId == null ? "Farm-wide" : `Batch #${task.batchId}`}</dd></div><div><dt className="text-xs text-muted-foreground">{displayText("Created")}</dt><dd className="font-medium">{new Date(task.createdAt).toLocaleString()}</dd></div>{task.completedAt && <div><dt className="text-xs text-muted-foreground">{displayText("Completed")}</dt><dd className="font-medium">{new Date(task.completedAt).toLocaleString()}{task.completedBy != null ? ` · ${handlerNames.get(task.completedBy) ?? `User #${task.completedBy}`}` : ""}</dd></div>}{cancelled && <div><dt className="text-xs text-muted-foreground">{displayText("Closed")}</dt><dd className="font-medium">{new Date(task.updatedAt).toLocaleString()}{closure?.changedBy != null ? ` · Manager #${closure.changedBy}` : ""}</dd></div>}<div><dt className="text-xs text-muted-foreground">{displayText("Source")}</dt><dd className="font-medium">{task.sourceType === "VACCINATION_PLAN" ? "Vaccination schedule" : task.sourceType === "SELECTION_REVIEW_FOLLOWUP" ? "Review follow-up" : task.sourceType ?? "Manual task"}</dd></div></dl>{task.instructions && <div className="rounded-xl border bg-muted/20 p-3 text-sm whitespace-pre-wrap"><p className="mb-1 text-xs font-semibold text-muted-foreground">{displayText("Instructions")}</p>{task.instructions}</div>}{task.completionNote && <div className="rounded-xl border bg-muted/20 p-3 text-sm whitespace-pre-wrap"><p className="mb-1 text-xs font-semibold text-muted-foreground">{cancelled ? t("tasks.closeReason") : t("tasks.completionMessageLabel")}</p>{task.completionNote}</div>}</div><DialogFooter><Button type="button" variant="outline" onClick={() => onOpenChange(false)}>{t("common.back")}</Button>{isManager && <Button type="button" variant="destructive" className="min-h-11" onClick={() => onDelete(task)}>{t("tasks.delete")}</Button>}{isManager && !completed && !cancelled && task.sourceType === "VACCINATION_PLAN" && <VaccinationManagerAction task={task} onOrphanClose={() => { onOpenChange(false); onCloseTask(task); }} />}{isManager && !completed && !cancelled && task.sourceType !== "VACCINATION_PLAN" && <Button type="button" disabled={pending} onClick={() => { onOpenChange(false); onCloseTask(task); }}>{t("tasks.closeAction")}</Button>}{(!isManager || task.sourceType === "SELECTION_REVIEW_FOLLOWUP") && !completed && !cancelled && task.sourceType !== "VACCINATION_PLAN" && <Button type="button" disabled={pending || task.pendingSync} onClick={() => onDone(task)}><CheckCircle2 className="size-4" />{t("tasks.markDone")}</Button>}</DialogFooter></DialogContent></Dialog>;
 }
 
 function TaskSkeleton() { return <div className="space-y-2">{[1, 2, 3].map((item) => <div key={item} className="h-24 animate-pulse rounded-xl bg-muted/50" />)}</div>; }

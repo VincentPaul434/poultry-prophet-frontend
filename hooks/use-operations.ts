@@ -5,7 +5,7 @@ import { batchApi, financeApi, incubationApi, inputApi, inventoryApi, managerApi
 import { ApiError } from "@/lib/api-client";
 import { useOfflineSync } from "@/lib/offline-sync-provider";
 import { shouldUseOfflineSnapshot } from "@/lib/api-client";
-import { getFarmProductSnapshots, getOfflineBootstrap, listOutbox, saveFarmProductSnapshots } from "@/lib/offline-db";
+import { getFarmProductSnapshots, getOfflineBootstrap, listOutbox, removeDeletedTaskSnapshot, saveFarmProductSnapshots } from "@/lib/offline-db";
 import { useAuth } from "@/lib/auth-context";
 import { getSessionScope, getStoredUser } from "@/lib/auth-storage";
 import { financeIntentTarget, prepareManagerIntent, readManagerIntent, resolveManagerIntent, type ManagerIntent, type ManagerIntentKind } from "@/lib/manager-intents";
@@ -447,6 +447,26 @@ export function useTasks(mine = false) {
 }
 
 export function useCreateTask() { const qc = useQueryClient(); return useMutation({ mutationFn: (body: CreateTaskRequest) => taskApi.create(body), onSuccess: () => { qc.invalidateQueries({ queryKey: qk.tasks }); qc.invalidateQueries({ queryKey: qk.batches.dashboard() }); } }); }
+export function useDeleteTask() {
+  const qc = useQueryClient();
+  const { user } = useAuth();
+  return useMutation({
+    networkMode: "always",
+    mutationFn: (id: number) => {
+      if (typeof navigator !== "undefined" && !navigator.onLine) throw new Error("OFFLINE_TASK_DELETE");
+      return taskApi.delete(id);
+    },
+    onSuccess: async (_data, id) => {
+      if (user?.farmId != null) {
+        try { await removeDeletedTaskSnapshot(user.userId, user.farmId, id); } catch { /* Server removal succeeded; leave any outbox intact. */ }
+      }
+      await Promise.all([
+        qc.invalidateQueries({ queryKey: qk.tasks }),
+        qc.invalidateQueries({ queryKey: qk.batches.dashboard() }),
+      ]);
+    },
+  });
+}
 export function useCloseTask() {
   const qc = useQueryClient();
   return useMutation({
@@ -579,16 +599,18 @@ export function useCreateVaccinationProgram() {
   const { enqueue } = useOfflineSync();
   return useMutation({
     networkMode: "always",
-    mutationFn: async (input: CreateVaccinationProgramRequest | { body: CreateVaccinationProgramRequest; batchId: number; replace: boolean }) => {
+    mutationFn: async (input: CreateVaccinationProgramRequest | { body: CreateVaccinationProgramRequest; batchId: number; replace: boolean; expectedPlan?: Array<Pick<import("@/lib/types").VaccinationPlanItem, "id" | "status">> }) => {
       const body = "body" in input ? input.body : input;
       const scheduleContext = "body" in input ? input : null;
       if (!scheduleContext) return vaccinationApi.createProgram(body);
+      if (scheduleContext.replace && !Array.isArray(scheduleContext.expectedPlan)) throw new Error("Open the current vaccination schedule before changing it.");
       const operationId = newSecureUuid();
       await enqueue({
         entityType: "VACCINATION_SCHEDULE",
         batchId: scheduleContext.batchId,
         occurredAt: new Date().toISOString(),
-        payload: { action: "CREATE_AND_ASSIGN", replace: scheduleContext.replace, program: body, operationId },
+        payload: { action: "CREATE_AND_ASSIGN", replace: scheduleContext.replace, program: body,
+          ...(scheduleContext.replace ? { expectedPlan: scheduleContext.expectedPlan } : {}), operationId },
       });
       return { queued: true as const, operationId };
     },
@@ -618,9 +640,10 @@ export function useReplaceVaccinationProgram() {
   const { enqueue } = useOfflineSync();
   return useMutation({
     networkMode: "always",
-    mutationFn: async ({ batchId, body }: { batchId: number; body: ReplaceVaccinationPlanRequest }) => {
+    mutationFn: async ({ batchId, body, expectedPlan }: { batchId: number; body: ReplaceVaccinationPlanRequest; expectedPlan: Array<Pick<import("@/lib/types").VaccinationPlanItem, "id" | "status">> }) => {
+      if (!Array.isArray(expectedPlan)) throw new Error("Open the current vaccination schedule before changing it.");
       const operationId = newSecureUuid();
-      await enqueue({ entityType: "VACCINATION_SCHEDULE", batchId, occurredAt: new Date().toISOString(), payload: { action: "REPLACE", programId: body.programId, operationId } });
+      await enqueue({ entityType: "VACCINATION_SCHEDULE", batchId, occurredAt: new Date().toISOString(), payload: { action: "REPLACE", programId: body.programId, expectedPlan, operationId } });
       return { queued: true as const, operationId };
     },
     onSuccess: (_data, variables) => {

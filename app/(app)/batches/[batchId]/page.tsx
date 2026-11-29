@@ -4,7 +4,7 @@ import { useLocale as useDisplayLocale } from "@/components/locale-provider";
 
 import { use, useState } from "react";
 import Link from "next/link";
-import { Activity, AlertTriangle, CalendarDays, ChevronLeft, ChevronRight, ClipboardList, FileText, Loader2, Package } from "lucide-react";
+import { Activity, AlertTriangle, CalendarDays, ChevronLeft, ChevronRight, ClipboardList, FileText, Loader2, Package, X } from "lucide-react";
 import { toast } from "sonner";
 import { useBatchOverview, useUpdateBatchDerbyDate } from "@/hooks/use-batches";
 import { useAcknowledgeAlert } from "@/hooks/use-analytics";
@@ -37,6 +37,11 @@ import { PopulationReconciliationReview } from "@/components/population-reconcil
 
 function daysElapsed(startDate: string) {
   return Math.max(0, Math.round((Date.now() - new Date(startDate).getTime()) / 86_400_000));
+}
+
+function BatchDetailNavigation() {
+  const { t } = useLocale();
+  return <div className="flex items-center justify-between gap-3"><PageBackLink destination="dashboard" /><Link href="/dashboard" className={cn(buttonVariants({ variant: "outline" }), "min-h-11 gap-2 rounded-xl")}><X className="size-4" aria-hidden="true" />{t("common.close")}</Link></div>;
 }
 
 const severityConfig: Record<Severity, { label: string; cls: string }> = {
@@ -144,7 +149,7 @@ export default function BatchDetailPage({ params }: { params: Promise<{ batchId:
   if (isLoading) {
     return (
       <div className="mx-auto max-w-6xl space-y-4">
-        <PageBackLink destination="dashboard" />
+        <BatchDetailNavigation />
         <Skeleton className="h-24 w-full rounded-2xl" />
         <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_20rem]">
           <Skeleton className="h-72 rounded-2xl" />
@@ -157,7 +162,7 @@ export default function BatchDetailPage({ params }: { params: Promise<{ batchId:
   if (isError || !data) {
     return (
       <div className="mx-auto max-w-6xl space-y-4">
-        <PageBackLink destination="dashboard" />
+        <BatchDetailNavigation />
         <div className="rounded-2xl border border-destructive/30 bg-destructive/5 p-8 text-center">
           <p className="text-sm font-medium text-destructive">
             {error instanceof ApiError ? error.message : "Failed to load batch."}
@@ -180,7 +185,7 @@ export default function BatchDetailPage({ params }: { params: Promise<{ batchId:
 
   return (
     <div className="mx-auto w-full max-w-7xl space-y-5 pb-4">
-      <PageBackLink destination="dashboard" />
+      <BatchDetailNavigation />
 
       <header className="relative overflow-hidden rounded-3xl border bg-gradient-to-br from-primary/[0.09] via-card to-card shadow-sm">
         <div className="absolute inset-x-0 top-0 h-1 bg-primary" aria-hidden="true" />

@@ -29,9 +29,9 @@ export function BatchTaskSection({ batchId, batchName }: { batchId: number; batc
   const previewItems = previewQuery.data?.items ?? [];
   const listItems = allOpen ? allQuery.data?.items ?? [] : previewItems;
 
-  async function markDone(task: HandlerTask) {
+  async function markDone(task: HandlerTask, note?: string | null) {
     try {
-      await update.mutateAsync({ id: task.id, batchId: task.batchId, body: { status: "COMPLETED" } });
+      await update.mutateAsync({ id: task.id, batchId: task.batchId, body: { status: "COMPLETED", note } });
       setSelectedTask(null);
       toast.success(t("tasks.markDone"));
     } catch (error) {
@@ -87,6 +87,7 @@ export function BatchTaskSection({ batchId, batchName }: { batchId: number; batc
       </Sheet>
 
       <HandlerTaskDetailDialog
+        key={selectedTask?.id ?? "none"}
         task={selectedTask}
         open={selectedTask != null}
         batchName={batchName}

@@ -122,7 +122,10 @@ export const syncApi = {
     }
     const blockedBatches = new Set(body.operations.filter((operation) => !(capability?.commandReceipts === true && capability.schemaReady === true
         && Array.isArray(capability.protocolVersions) && capability.protocolVersions.includes(2)
-        && Array.isArray(capability.receiptEntityTypes) && capability.receiptEntityTypes.includes(operation.entityType)))
+        && Array.isArray(capability.receiptEntityTypes) && capability.receiptEntityTypes.includes(operation.entityType)
+        && (!(operation.entityType === "VACCINATION_SCHEDULE" && (operation.payload.action === "REPLACE"
+          || (operation.payload.action === "CREATE_AND_ASSIGN" && operation.payload.replace === true)))
+          || capability.vaccinationSchedulePreconditions === true)))
       .map((operation) => operation.batchId));
     if (!blockedBatches.size)
       return apiClient.post<SyncOperationsResponse>("/sync/v2/operations", body, config).then((r) => r.data);
@@ -507,6 +510,7 @@ export const taskApi = {
     apiClient.get<PageResponse<HandlerTask>>("/tasks/handler-queue", { params: { bucket, page, size } }).then((r) => r.data),
   handlerQueueSummary: () => apiClient.get<HandlerTaskQueueSummary>("/tasks/handler-queue/summary").then((r) => r.data),
   create: (body: CreateTaskRequest) => apiClient.post<HandlerTask>("/tasks", body).then((r) => r.data),
+  delete: (id: number) => apiClient.delete<void>(`/tasks/${id}`).then((r) => r.data),
   updateStatus: (id: number, body: UpdateTaskStatusRequest) => apiClient.post<HandlerTask>(`/tasks/${id}/status`, body).then((r) => r.data),
   close: (id: number, body: CancelTaskRequest) => apiClient.post<HandlerTask>(`/tasks/${id}/close`, body).then((r) => r.data),
   history: (id: number) => apiClient.get<TaskStatusHistory[]>(`/tasks/${id}/history`).then((r) => r.data),

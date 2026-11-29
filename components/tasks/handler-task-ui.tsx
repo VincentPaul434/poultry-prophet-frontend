@@ -1,6 +1,6 @@
 "use client";
 
-import type { KeyboardEvent } from "react";
+import { useState, type KeyboardEvent } from "react";
 import { CheckCircle2, ChevronRight } from "lucide-react";
 import type { HandlerTask } from "@/lib/types";
 import { Badge } from "@/components/ui/badge";
@@ -8,6 +8,8 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { useLocale } from "@/components/locale-provider";
 import { VaccinationTaskAction } from "@/components/vaccination-plan-card";
+import { Label } from "@/components/ui/label";
+import { Textarea } from "@/components/ui/textarea";
 
 export function formatTaskDeadline(task: HandlerTask, lateLabel: string, todayLabel: string, noDueLabel: string) {
   if (!task.dueAt) return noDueLabel;
@@ -70,9 +72,10 @@ export function HandlerTaskDetailDialog({
   batchName: string;
   pending: boolean;
   onOpenChange: (open: boolean) => void;
-  onDone: (task: HandlerTask) => void;
+  onDone: (task: HandlerTask, note?: string | null) => void;
 }) {
   const { t } = useLocale();
+  const [note, setNote] = useState("");
   if (!task) return null;
   const completed = task.status === "COMPLETED";
   const deadline = formatTaskDeadline(task, t("tasks.overdue"), t("tasks.today"), t("tasks.noDue"));
@@ -93,12 +96,13 @@ export function HandlerTaskDetailDialog({
             <div><dt className="text-xs text-muted-foreground">{t("tasks.whichBatch")}</dt><dd className="font-medium">{batchName}</dd></div>
             <div><dt className="text-xs text-muted-foreground">{t("tasks.due")}</dt><dd className="font-medium">{deadline}</dd></div>
           </dl>
+          {!completed && task.sourceType !== "VACCINATION_PLAN" && <div className="space-y-2"><Label htmlFor="task-completion-message">{t("tasks.completionMessage")}</Label><Textarea id="task-completion-message" value={note} onChange={(event) => setNote(event.target.value)} placeholder={t("tasks.completionMessagePlaceholder")} maxLength={2000} rows={3} /></div>}
           {task.pendingSync && <p className="rounded-xl border border-warning-border bg-warning-muted/60 px-3 py-2 text-sm text-warning-ink">{t("tasks.handlerPendingHint")}</p>}
         </div>
         <DialogFooter>
           <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>{t("common.cancel")}</Button>
           {!completed && task.sourceType === "VACCINATION_PLAN" && <VaccinationTaskAction task={task} />}
-          {!completed && task.sourceType !== "VACCINATION_PLAN" && <Button type="button" className="min-h-11" disabled={pending || task.pendingSync} onClick={() => onDone(task)}><CheckCircle2 className="size-4" />{t("tasks.markDone")}</Button>}
+          {!completed && task.sourceType !== "VACCINATION_PLAN" && <Button type="button" className="min-h-11" disabled={pending || task.pendingSync} onClick={() => onDone(task, note.trim() || null)}><CheckCircle2 className="size-4" />{t("tasks.markDone")}</Button>}
         </DialogFooter>
       </DialogContent>
     </Dialog>

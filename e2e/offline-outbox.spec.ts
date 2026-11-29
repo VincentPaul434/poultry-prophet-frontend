@@ -3,6 +3,113 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import ts from "typescript";
 
+test("farm profile survives reopening and stays scoped to the signed-in user and farm", async ({ context }) => {
+  await context.route("http://offline.test/**", (route) => route.fulfill({ contentType: "text/html", body: "<html></html>" }));
+  const page = await context.newPage();
+  await loadDatabase(page);
+  await page.evaluate(async () => {
+    const db = (window as unknown as { offlineDb: { saveFarmProfileSnapshot: (user: number, farm: number, profile: object) => Promise<void> } }).offlineDb;
+    await db.saveFarmProfileSnapshot(1, 2, { id: 2, name: "Test farm", location: null, description: null });
+  });
+  await loadDatabase(page);
+  const result = await page.evaluate(async () => {
+    const db = (window as unknown as { offlineDb: { getFarmProfileSnapshot: (user: number, farm: number) => Promise<unknown> } }).offlineDb;
+    return [await db.getFarmProfileSnapshot(1, 2), await db.getFarmProfileSnapshot(3, 2), await db.getFarmProfileSnapshot(1, 3)];
+  });
+  expect(result).toEqual([{ id: 2, name: "Test farm", location: null, description: null }, null, null]);
+});
+
+test("removing a task snapshot preserves queued work and other accounts", async ({ context }) => {
+  await context.route("http://offline.test/**", (route) => route.fulfill({ contentType: "text/html", body: "<html></html>" }));
+  const page = await context.newPage();
+  await loadDatabase(page);
+  const result = await page.evaluate(async () => {
+    const db = (window as unknown as { offlineDb: {
+      saveOfflineBootstrap: (user: number, farm: number, data: object) => Promise<void>;
+      getOfflineBootstrap: (user: number, farm: number) => Promise<{ tasks: { id: number }[] }>;
+      removeDeletedTaskSnapshot: (user: number, farm: number, id: number) => Promise<void>;
+      putOutboxOperation: (operation: object) => Promise<void>;
+      listOutbox: (user: number, farm: number) => Promise<{ operationId: string }[]>;
+    } }).offlineDb;
+    await db.saveOfflineBootstrap(1, 2, { tasks: [{ id: 7 }, { id: 8 }] });
+    await db.saveOfflineBootstrap(3, 2, { tasks: [{ id: 7 }] });
+    await db.putOutboxOperation({ operationId: "pending-task", schemaVersion: 1, entityType: "TASK_STATUS", userId: 1, farmId: 2, batchId: 4, payload: { taskId: 7 }, occurredAt: "2026-11-01", queuedAt: "2026-11-01" });
+    await db.removeDeletedTaskSnapshot(1, 2, 7);
+    return { own: (await db.getOfflineBootstrap(1, 2)).tasks, other: (await db.getOfflineBootstrap(3, 2)).tasks, pending: await db.listOutbox(1, 2) };
+  });
+  expect(result.own).toEqual([{ id: 8 }]);
+  expect(result.other).toEqual([{ id: 7 }]);
+  expect(result.pending.map((entry) => entry.operationId)).toEqual(["pending-task"]);
+});
+
+test("a rejected removed-task completion can retain its note and unblock later records only after review", async ({ context }) => {
+  await context.route("http://offline.test/**", (route) => route.fulfill({ contentType: "text/html", body: "<html></html>" }));
+  const page = await context.newPage();
+  await loadDatabase(page);
+  const result = await page.evaluate(async () => {
+    const db = (window as unknown as { offlineDb: {
+      putOutboxOperation: (value: object) => Promise<void>;
+      updateOutboxOperation: (id: string, patch: object) => Promise<void>;
+      archiveRejectedTaskStatus: (id: string, user: number, farm: number) => Promise<void>;
+      listArchivedCopies: (user: number, farm: number) => Promise<{ payload: { note: string }; status: string }[]>;
+      claimOutboxOperations: (user: number, farm: number, owner: string, now: number, lease: number) => Promise<{ operationId: string }[]>;
+    } }).offlineDb;
+    const base = { schemaVersion: 1, userId: 1, farmId: 2, batchId: 4, occurredAt: "2026-11-01", queuedAt: "2026-11-01" };
+    await db.putOutboxOperation({ ...base, operationId: "task", entityType: "TASK_STATUS", payload: { taskId: 7, note: "Message to manager" } });
+    await db.putOutboxOperation({ ...base, operationId: "later", entityType: "BATCH_EVENT", payload: {} });
+    await db.putOutboxOperation({ ...base, batchId: 8, operationId: "unrelated", entityType: "TASK_STATUS", payload: { taskId: 9 } });
+    await db.updateOutboxOperation("task", { status: "REJECTED", lastErrorMessage: "Task 7 not found" });
+    await db.updateOutboxOperation("unrelated", { status: "REJECTED", lastErrorMessage: "Another validation problem" });
+    const before = await db.claimOutboxOperations(1, 2, "owner", 1000, 1000);
+    let wrongOwnerRejected = false, unrelatedRejected = false;
+    try { await db.archiveRejectedTaskStatus("task", 3, 2); } catch { wrongOwnerRejected = true; }
+    try { await db.archiveRejectedTaskStatus("unrelated", 1, 2); } catch { unrelatedRejected = true; }
+    await db.archiveRejectedTaskStatus("task", 1, 2);
+    return { before, after: await db.claimOutboxOperations(1, 2, "owner", 2000, 1000), saved: await db.listArchivedCopies(1, 2), other: await db.listArchivedCopies(3, 2), wrongOwnerRejected, unrelatedRejected };
+  });
+  expect(result.before).toEqual([]);
+  expect(result.after.map((item) => item.operationId)).toEqual(["later"]);
+  expect(result.saved[0]).toMatchObject({ status: "ARCHIVED", payload: { note: "Message to manager" } });
+  expect(result.other).toEqual([]);
+  expect(result.wrongOwnerRejected).toBe(true);
+  expect(result.unrelatedRejected).toBe(true);
+});
+
+test("a duplicate-date measurement can be kept for review without blocking later records", async ({ context }) => {
+  await context.route("http://offline.test/**", (route) => route.fulfill({ contentType: "text/html", body: "<html></html>" }));
+  const page = await context.newPage();
+  await loadDatabase(page);
+  expect(await page.evaluate(() => typeof (window as unknown as { offlineDb: Record<string, unknown> }).offlineDb.archiveDuplicateMeasurement)).toBe("function");
+  const result = await page.evaluate(async () => {
+    const db = (window as unknown as { offlineDb: {
+      putOutboxOperation: (value: object) => Promise<void>;
+      updateOutboxOperation: (id: string, patch: object) => Promise<void>;
+      archiveDuplicateMeasurement: (id: string, user: number, farm: number) => Promise<void>;
+      listArchivedCopies: (user: number, farm: number) => Promise<Array<{ operationId: string; status: string; payload: object }>>;
+      claimOutboxOperations: (user: number, farm: number, owner: string, now: number, lease: number) => Promise<Array<{ operationId: string }>>;
+    } }).offlineDb;
+    const base = { schemaVersion: 1, userId: 1, farmId: 2, batchId: 4, occurredAt: "2026-11-01", queuedAt: "2026-11-01" };
+    const payload = { recordDate: "2026-11-01", temperatureC: 29.5, feedIntakeG: 123, waterIntakeMl: 456, behaviorNotes: "Share this" };
+    await db.putOutboxOperation({ ...base, operationId: "measurement", entityType: "DAILY_RECORD", payload });
+    await db.putOutboxOperation({ ...base, operationId: "later", entityType: "BATCH_EVENT", payload: {} });
+    await db.putOutboxOperation({ ...base, batchId: 8, operationId: "uncertain", entityType: "DAILY_RECORD", payload });
+    await db.updateOutboxOperation("measurement", { status: "CONFLICT", lastErrorMessage: "A measurement already exists for this batch and date; review the queued record." });
+    await db.updateOutboxOperation("uncertain", { status: "CONFLICT", lastErrorMessage: "This command ID is already bound to different details or ownership." });
+    const before = await db.claimOutboxOperations(1, 2, "owner", 1000, 1000);
+    let wrongOwner = false, wrongError = false;
+    try { await db.archiveDuplicateMeasurement("measurement", 3, 2); } catch { wrongOwner = true; }
+    try { await db.archiveDuplicateMeasurement("uncertain", 1, 2); } catch { wrongError = true; }
+    await db.archiveDuplicateMeasurement("measurement", 1, 2);
+    return { before, after: await db.claimOutboxOperations(1, 2, "owner", 2000, 1000),
+      archived: await db.listArchivedCopies(1, 2), other: await db.listArchivedCopies(3, 2), wrongOwner, wrongError, payload };
+  });
+  expect(result.before).toEqual([]);
+  expect(result.after.map(item => item.operationId)).toEqual(["later"]);
+  expect(result.archived).toMatchObject([{ operationId: "measurement", status: "ARCHIVED", payload: result.payload }]);
+  expect(result.other).toEqual([]);
+  expect(result.wrongOwner && result.wrongError).toBe(true);
+});
+
 test("successful sync timestamps stay scoped to the user and farm", async ({ context }) => {
   await context.route("http://offline.test/**", (route) => route.fulfill({ contentType: "text/html", body: "<html></html>" }));
   const page = await context.newPage();
@@ -52,6 +159,87 @@ async function loadDatabase(page: import("@playwright/test").Page) {
   await page.goto("http://offline.test/");
   await page.addScriptTag({ content: `window.offlineDb = {}; (function(exports){${script}})(window.offlineDb);` });
 }
+
+test("retries an owned schedule rejected by the old role check without changing its intent or queue order", async ({ page, context }) => {
+  await context.route("http://offline.test/**", (route) => route.fulfill({ contentType: "text/html", body: "<html></html>" }));
+  await loadDatabase(page);
+  const result = await page.evaluate(async () => {
+    const db = (window as unknown as { offlineDb: {
+      putOutboxOperation: (value: object) => Promise<unknown>;
+      updateOutboxOperation: (id: string, patch: object) => Promise<void>;
+      retryRejectedSchedulePermission: (id: string, user: number, farm: number) => Promise<void>;
+      listOutbox: (user: number, farm: number) => Promise<Array<{ operationId: string; sequence: number; status: string; payload: object }>>;
+      claimOutboxOperations: (user: number, farm: number, owner: string, now: number, lease: number) => Promise<Array<{ operationId: string }>>;
+      updateClaimedOutboxOperation: (id: string, owner: string, patch: object | null) => Promise<boolean>;
+    } }).offlineDb;
+    const base = { schemaVersion: 1, userId: 1, farmId: 2, batchId: 7, occurredAt: "2026-01-01", queuedAt: "2026-01-01" };
+    const payload = { operationId: "schedule", action: "ASSIGN", programId: 17 };
+    await db.putOutboxOperation({ ...base, operationId: "schedule", entityType: "VACCINATION_SCHEDULE", payload });
+    await db.putOutboxOperation({ ...base, operationId: "later", entityType: "VACCINATION_PLAN", payload: { planId: 4 } });
+    await db.putOutboxOperation({ ...base, batchId: 8, operationId: "other-error", entityType: "VACCINATION_SCHEDULE", payload });
+    await db.putOutboxOperation({ ...base, batchId: 9, operationId: "old-replacement", entityType: "VACCINATION_SCHEDULE", payload: { operationId: "old-replacement", action: "CREATE_AND_ASSIGN", replace: true } });
+    const message = "Only farm managers can sync selection sessions or vaccination schedules";
+    await db.updateOutboxOperation("schedule", { status: "REJECTED", lastErrorMessage: message });
+    await db.updateOutboxOperation("other-error", { status: "REJECTED", lastErrorMessage: "The product is unavailable" });
+    await db.updateOutboxOperation("old-replacement", { status: "REJECTED", lastErrorMessage: message });
+    const before = await db.listOutbox(1, 2);
+    let wrongOwner = false, otherError = false, unverifiable = false;
+    try { await db.retryRejectedSchedulePermission("schedule", 3, 2); } catch { wrongOwner = true; }
+    try { await db.retryRejectedSchedulePermission("other-error", 1, 2); } catch { otherError = true; }
+    try { await db.retryRejectedSchedulePermission("old-replacement", 1, 2); } catch { unverifiable = true; }
+    await db.retryRejectedSchedulePermission("schedule", 1, 2);
+    const after = await db.listOutbox(1, 2);
+    const first = await db.claimOutboxOperations(1, 2, "owner", 1000, 1000);
+    await db.updateClaimedOutboxOperation("schedule", "owner", null);
+    const second = await db.claimOutboxOperations(1, 2, "owner", 2000, 1000);
+    return { before, after, first, second, wrongOwner, otherError, unverifiable };
+  });
+  expect(result.wrongOwner && result.otherError && result.unverifiable).toBe(true);
+  expect(result.after[0]).toMatchObject({ operationId: "schedule", sequence: result.before[0].sequence, status: "PENDING", payload: { operationId: "schedule", action: "ASSIGN", programId: 17 } });
+  expect(result.after.find((item) => item.operationId === "other-error")?.status).toBe("REJECTED");
+  expect(result.first.map((item) => item.operationId)).toEqual(["schedule"]);
+  expect(result.second.map((item) => item.operationId)).toEqual(["later"]);
+});
+
+test("an explicitly archived unverifiable schedule remains readable and unblocks only its own batch", async ({ page, context }) => {
+  await context.route("http://offline.test/**", (route) => route.fulfill({ contentType: "text/html", body: "<html></html>" }));
+  await loadDatabase(page);
+  const result = await page.evaluate(async () => {
+    const db = (window as unknown as { offlineDb: {
+      putOutboxOperation: (value: object) => Promise<unknown>;
+      updateOutboxOperation: (id: string, patch: object) => Promise<void>;
+      archiveUnverifiableSchedule: (id: string, user: number, farm: number) => Promise<void>;
+      listArchivedSchedules: (user: number, farm: number) => Promise<Array<{ operationId: string; status: string; payload: object; sequence: number }>>;
+      listOutbox: (user: number, farm: number) => Promise<Array<{ operationId: string; status: string }>>;
+      claimOutboxOperations: (user: number, farm: number, owner: string, now: number, lease: number) => Promise<Array<{ operationId: string }>>;
+    } }).offlineDb;
+    const base = { schemaVersion: 1, userId: 1, farmId: 2, batchId: 7, occurredAt: "2026-01-01", queuedAt: "2026-01-01" };
+    const payload = { action: "CREATE_AND_ASSIGN", replace: true, program: { name: "Keep this copy" }, operationId: "old" };
+    await db.putOutboxOperation({ ...base, operationId: "old", entityType: "VACCINATION_SCHEDULE", payload });
+    await db.putOutboxOperation({ ...base, operationId: "later", entityType: "VACCINATION_PLAN", payload: { planId: 4 } });
+    await db.putOutboxOperation({ ...base, batchId: 8, operationId: "unrelated", entityType: "BATCH_EVENT", payload: {} });
+    await db.updateOutboxOperation("old", { status: "REJECTED", lastErrorMessage: "Only farm managers can sync selection sessions or vaccination schedules" });
+    await db.updateOutboxOperation("unrelated", { status: "REJECTED", lastErrorMessage: "Some other issue" });
+    let wrongOwner = false, unrelated = false;
+    try { await db.archiveUnverifiableSchedule("old", 3, 2); } catch { wrongOwner = true; }
+    try { await db.archiveUnverifiableSchedule("unrelated", 1, 2); } catch { unrelated = true; }
+    const before = await db.claimOutboxOperations(1, 2, "owner", 1000, 1000);
+    await db.archiveUnverifiableSchedule("old", 1, 2);
+    const archived = await db.listArchivedSchedules(1, 2);
+    const otherUserArchived = await db.listArchivedSchedules(3, 2);
+    const otherFarmArchived = await db.listArchivedSchedules(1, 3);
+    const active = await db.listOutbox(1, 2);
+    const after = await db.claimOutboxOperations(1, 2, "owner", 2000, 1000);
+    return { wrongOwner, unrelated, before, archived, otherUserArchived, otherFarmArchived, active, after };
+  });
+  expect(result.wrongOwner && result.unrelated).toBe(true);
+  expect(result.before).toEqual([]);
+  expect(result.archived).toMatchObject([{ operationId: "old", sequence: 1, status: "ARCHIVED", payload: { program: { name: "Keep this copy" } } }]);
+  expect(result.otherUserArchived).toEqual([]);
+  expect(result.otherFarmArchived).toEqual([]);
+  expect(result.active.map((item) => item.operationId)).toEqual(["later", "unrelated"]);
+  expect(result.after.map((item) => item.operationId)).toEqual(["later"]);
+});
 
 // Exercise the real IndexedDB implementation in two browser tabs, without an API server.
 test("claims batch heads atomically and fences expired owners", async ({ context }) => {

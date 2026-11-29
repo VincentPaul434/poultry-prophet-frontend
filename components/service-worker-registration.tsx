@@ -10,6 +10,7 @@ export function ServiceWorkerRegistration() {
   useEffect(() => {
     let failureReported = false;
     let refreshReported = false;
+    let preparationReported = false;
     let disposed = false;
     const reportFailure = (error?: unknown) => {
       if (failureReported) return;
@@ -55,6 +56,24 @@ export function ServiceWorkerRegistration() {
       scope: "/",
       updateViaCache: "none",
     }).then((registration) => {
+      const reportIncompletePreparation = async (worker: ServiceWorker | null) => {
+        if (!worker || disposed || preparationReported || !window.caches) return;
+        if (new URL(worker.scriptURL).searchParams.get("version") !== version) return;
+        if (worker.state !== "installed" && worker.state !== "activated") return;
+        let complete = false;
+        try {
+          const cache = await window.caches.open(`poultry-prophet-shell-${version}`);
+          const response = await cache.match("/.offline-preparation-status");
+          complete = response != null && (await response.json()).complete === true;
+        } catch { /* A missing or inaccessible status is not proof of readiness. */ }
+        if (disposed || preparationReported || complete) return;
+        preparationReported = true;
+        toast.error(t("status.offlinePagesIncomplete"), {
+          id: "offline-pages-incomplete",
+          description: t("status.offlinePagesIncompleteHint"),
+          duration: 10_000,
+        });
+      };
       const reportRefreshNeeded = () => {
         if (disposed || refreshReported || navigator.serviceWorker.controller || !registration.active) return;
         refreshReported = true;
@@ -68,10 +87,12 @@ export function ServiceWorkerRegistration() {
         });
       };
       reportRefreshNeeded();
+      void reportIncompletePreparation(registration.waiting ?? registration.active);
       const watchInstall = () => {
         const worker = registration.installing;
         if (!worker) return;
         worker.addEventListener("statechange", () => {
+          if (worker.state === "installed" || worker.state === "activated") void reportIncompletePreparation(worker);
           if (worker.state === "activated") reportRefreshNeeded();
           if (worker.state === "redundant" && !registration.active) {
             reportFailure(new Error("The offline app shell could not be cached."));

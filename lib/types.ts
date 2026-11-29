@@ -1232,6 +1232,7 @@ export interface VersionInfo {
     commandReceipts: boolean;
     schemaReady: boolean;
     receiptEntityTypes: string[];
+    vaccinationSchedulePreconditions?: boolean;
   };
 }
 

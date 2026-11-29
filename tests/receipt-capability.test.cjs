@@ -9,6 +9,14 @@ function api(metadata,getError){
 }
 const op=(operationId,entityType,batchId)=>({operationId,entityType,batchId,schemaVersion:1,occurredAt:'2026-11-22T00:00:00Z',payload:{operationId}});
 const command=op('selection','SELECTION_SESSION_UPDATE',7);
+test('schedule replacements wait for a server that checks their captured plan',async()=>{
+  const replacement={...op('schedule','VACCINATION_SCHEDULE',7),payload:{operationId:'schedule',action:'CREATE_AND_ASSIGN',replace:true,expectedPlan:[{id:9,status:'SCHEDULED'}]}};
+  const oldServer=api(ready);const held=await oldServer.sync.operations({deviceId:'fixture',operations:[replacement]});
+  assert.equal(oldServer.posts.length,0);assert.equal(held.results[0].status,'RETRYABLE');
+  const newServer=api({offlineCapabilities:{...ready.offlineCapabilities,vaccinationSchedulePreconditions:true}});
+  await newServer.sync.operations({deviceId:'fixture',operations:[replacement]});
+  assert.equal(newServer.posts.length,1);
+});
 const ready={offlineCapabilities:{protocolVersions:[2],commandReceipts:true,schemaReady:true,receiptEntityTypes:['SELECTION_SESSION_UPDATE','VACCINATION_SCHEDULE']}};
 for(const metadata of [null,{}, {offlineCapabilities:{...ready.offlineCapabilities,commandReceipts:false}}, {offlineCapabilities:{...ready.offlineCapabilities,schemaReady:false}}, {offlineCapabilities:{...ready.offlineCapabilities,receiptEntityTypes:[]}}])test('unknown or unavailable receipt capability retains protected work without a POST',async()=>{
   const app=api(metadata);const result=await app.sync.operations({deviceId:'fixture',operations:[command]},'scope-A');

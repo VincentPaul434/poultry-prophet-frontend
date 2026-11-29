@@ -11,7 +11,7 @@ import {
   listOutbox,
   onOfflineOutboxChanged,
   saveSelectionSessionSnapshot,
-  type OutboxOperation,
+  type ActiveOutboxOperation,
 } from "@/lib/offline-db";
 import { qk } from "@/lib/query-keys";
 import type { CreateSelectionSessionRequest, SelectionSession } from "@/lib/types";
@@ -51,7 +51,7 @@ function toLocalDraft(body: CreateSelectionSessionRequest, batchId: number, farm
 
 function applyQueuedOperations(
   base: SelectionSession[],
-  operations: OutboxOperation[],
+  operations: ActiveOutboxOperation[],
   batchId: number,
   userId: number,
 ) {
