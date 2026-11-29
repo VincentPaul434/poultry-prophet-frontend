@@ -119,20 +119,43 @@ export default function DashboardPage() {
   const openTaskCount = taskSummary?.open ?? null;
   const firstName = user?.fullName?.trim().split(/\s+/)[0] ?? "there";
   const priorityItem = attentionBatches[0] ?? null;
+  const hasBatches = Boolean(dashboardItems && dashboardItems.length > 0);
   const priorityHref = priorityItem
     ? `/batches/${priorityItem.batch.id}`
     : openTaskCount && openTaskCount > 0
       ? "/tasks"
-      : user?.farmId != null
-        ? "#create-batch"
-        : "/settings";
+      : hasBatches
+        ? "#batches"
+        : user?.farmId != null
+          ? "#create-batch"
+          : "#pending-invites";
   const priorityLabel = priorityItem
     ? `Open ${priorityItem.batch.name}`
     : openTaskCount && openTaskCount > 0
       ? t("dashboard.viewAllTasks")
-      : user?.farmId != null
-        ? "Create first batch"
-        : "Check farm access";
+      : hasBatches
+        ? "Review batches"
+        : user?.farmId != null
+          ? "Create first batch"
+          : "Check pending invites";
+  const priorityTitle = priorityItem
+    ? `${priorityItem.batch.name} needs a closer look`
+    : openTaskCount && openTaskCount > 0
+      ? "There is work waiting"
+      : dashboardItems?.length === 0 && user?.farmId != null
+        ? "Start the first batch"
+        : dashboardItems?.length === 0
+          ? "Connect to a farm"
+          : "Review today’s work";
+  const priorityDescription = priorityItem
+    ? getAttentionReason(priorityItem)
+    : openTaskCount && openTaskCount > 0
+      ? `${formatCount(openTaskCount)} open ${openTaskCount === 1 ? "task is" : "tasks are"} ready in the task list.`
+      : dashboardItems?.length === 0 && user?.farmId != null
+        ? "Create the first batch record to begin the morning handoff."
+        : dashboardItems?.length === 0
+          ? "Review your farm access before recording the first batch."
+          : "No active alerts or count issues are waiting right now.";
 
   return (
     <PageContainer className="dashboard-page space-y-6 sm:space-y-8">
@@ -163,8 +186,8 @@ export default function DashboardPage() {
         <div className={cn("dashboard-next-action", priorityItem && "dashboard-next-action--attention")}>
           <div className="dashboard-card-kicker"><Activity className="size-4" aria-hidden="true" />Next action</div>
           <div className="mt-5 min-w-0">
-            <h2 className="dashboard-next-action__title">{priorityItem ? `${priorityItem.batch.name} needs a closer look` : openTaskCount && openTaskCount > 0 ? "There is work waiting" : "Keep the rhythm steady"}</h2>
-            <p className="dashboard-next-action__description">{priorityItem ? getAttentionReason(priorityItem) : openTaskCount && openTaskCount > 0 ? `${formatCount(openTaskCount)} open ${openTaskCount === 1 ? "task is" : "tasks are"} ready in the task list.` : "No active alerts or count issues are waiting right now."}</p>
+            <h2 className="dashboard-next-action__title">{priorityTitle}</h2>
+            <p className="dashboard-next-action__description">{priorityDescription}</p>
           </div>
           <Link href={priorityHref} className="dashboard-next-action__link">{priorityLabel}<ArrowUpRight className="size-4" aria-hidden="true" /></Link>
         </div>
@@ -187,7 +210,19 @@ export default function DashboardPage() {
       {attentionBatches.length > 0 && <DashboardAttentionQueue items={attentionBatches} />}
 
       <FarmOnboardingBanner />
-      <PendingInvitesBanner />
+      {user?.farmId == null ? (
+        <section id="pending-invites" className="rounded-2xl border border-primary/20 bg-primary/5 p-4 sm:p-5">
+          <div className="flex items-start gap-3">
+            <div className="flex size-10 shrink-0 items-center justify-center rounded-full bg-primary/15 text-primary"><Activity className="size-5" aria-hidden="true" /></div>
+            <div className="min-w-0">
+              <p className="dashboard-eyebrow">Farm access</p>
+              <h2 className="mt-1 text-base font-semibold tracking-tight">Join a farm to start</h2>
+              <p className="mt-1 text-sm text-muted-foreground">Ask a farm manager for an invite. Pending invitations will appear here when they are available.</p>
+            </div>
+          </div>
+          <div className="mt-4"><PendingInvitesBanner /></div>
+        </section>
+      ) : <PendingInvitesBanner />}
 
       {dashboardItems && dashboardItems.length > 0 && (
         <section id="batches" className="space-y-4" aria-labelledby="dashboard-batches-heading">
