@@ -123,12 +123,16 @@ export default function DashboardPage() {
     ? `/batches/${priorityItem.batch.id}`
     : openTaskCount && openTaskCount > 0
       ? "/tasks"
-      : "#batches";
+      : user?.farmId != null
+        ? "#create-batch"
+        : "/settings";
   const priorityLabel = priorityItem
     ? `Open ${priorityItem.batch.name}`
     : openTaskCount && openTaskCount > 0
       ? t("dashboard.viewAllTasks")
-      : "Review batches";
+      : user?.farmId != null
+        ? "Create first batch"
+        : "Check farm access";
 
   return (
     <PageContainer className="dashboard-page space-y-6 sm:space-y-8">
@@ -142,7 +146,7 @@ export default function DashboardPage() {
             <h1 className="dashboard-hero__title">{t("dashboard.goodMorning")}, {firstName}</h1>
             <p className="dashboard-hero__description">A clear read on today’s records, tasks, and anything that needs a second look.</p>
           </div>
-          <CreateBatchDialog className="w-full sm:w-auto" />
+          <CreateBatchDialog id="create-batch" className="w-full sm:w-auto" />
         </div>
         <div className="dashboard-hero__footer">
           <div className="flex min-w-0 items-center gap-2">
@@ -500,7 +504,7 @@ function HandlerBatchCard({ item, taskSummary, taskSummaryError }: { item: Batch
   );
 }
 
-function CreateBatchDialog({ variant = "header", className }: { variant?: "header" | "inline"; className?: string }) {
+function CreateBatchDialog({ variant = "header", id, className }: { variant?: "header" | "inline"; id?: string; className?: string }) {
   const { user } = useAuth();
   const { t } = useLocale();
   const [open, setOpen] = useState(false);
@@ -569,11 +573,11 @@ function CreateBatchDialog({ variant = "header", className }: { variant?: "heade
       <DialogTrigger
         render={
           variant === "inline" ? (
-            <Button className="h-11 w-full rounded-xl px-5 font-semibold sm:w-auto">
+            <Button id={id} className="h-11 w-full rounded-xl px-5 font-semibold sm:w-auto">
               <Plus className="size-4" /> {t("dashboard.createFirstBatch")}
             </Button>
           ) : (
-            <Button className={cn("h-11 w-auto shrink-0 rounded-xl px-3 font-semibold sm:px-4", className)}>
+            <Button id={id} className={cn("h-11 w-auto shrink-0 rounded-xl px-3 font-semibold sm:px-4", className)}>
               <Plus className="size-4" /> {t("dashboard.createBatch")}
             </Button>
           )

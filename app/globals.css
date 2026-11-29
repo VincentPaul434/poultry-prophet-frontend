@@ -281,7 +281,20 @@
   text-wrap: pretty;
 }
 
+@keyframes dashboard-rise {
+  from {
+    opacity: 0;
+    transform: translateY(0.35rem);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
 .dashboard-hero {
+  animation: dashboard-rise 220ms var(--motion-ease) both;
   padding: clamp(1.25rem, 4cqi, 2.25rem);
   border: 1px solid color-mix(in oklab, var(--ledger-green) 22%, var(--border));
   border-radius: 1.5rem;
@@ -353,6 +366,7 @@
 }
 
 .dashboard-command-grid {
+  animation: dashboard-rise 240ms var(--motion-ease) 60ms both;
   container: dashboard-command / inline-size;
   display: grid;
   grid-template-columns: minmax(0, 1.25fr) minmax(18rem, 0.75fr);
@@ -378,6 +392,7 @@
 
 .dashboard-next-action--attention {
   background: color-mix(in oklab, var(--warning-muted) 86%, var(--card));
+  border-color: color-mix(in oklab, var(--warning) 34%, var(--border));
   color: var(--foreground);
 }
 
@@ -484,6 +499,7 @@
 }
 
 .dashboard-attention-queue {
+  animation: dashboard-rise 240ms var(--motion-ease) 100ms both;
   padding: clamp(1.15rem, 2.5cqi, 1.5rem);
   border: 1px solid color-mix(in oklab, var(--warning) 24%, var(--border));
   border-radius: 1.25rem;
@@ -576,6 +592,10 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .dashboard-hero,
+  .dashboard-command-grid,
+  .dashboard-attention-queue { animation: none; }
+
   .dashboard-next-action__link,
   .dashboard-attention-queue__item { transition: none; }
   .dashboard-next-action__link:hover,
