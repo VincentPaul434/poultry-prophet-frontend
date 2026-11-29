@@ -457,7 +457,7 @@
   border-block-start: 1px solid color-mix(in oklab, var(--ledger-ink) 18%, transparent);
 }
 
-.dashboard-pulse__grid dt {
+.dashboard-pulse__label {
   min-block-size: 2.4rem;
   color: color-mix(in oklab, var(--ledger-ink) 68%, transparent);
   font-size: 0.7rem;
@@ -465,7 +465,7 @@
   line-height: 1.25;
 }
 
-.dashboard-pulse__grid dd {
+.dashboard-pulse__value {
   margin-block-start: 0.35rem;
   font-family: var(--font-display);
   font-size: clamp(1.45rem, 3cqi, 2rem);
@@ -543,13 +543,11 @@
   container: dashboard-batches / inline-size;
 }
 
-@container dashboard-command (inline-size < 42rem) {
+@container dashboard (inline-size < 42rem) {
   .dashboard-command-grid {
     grid-template-columns: 1fr;
   }
-}
 
-@container dashboard (inline-size < 42rem) {
   .dashboard-hero__main {
     align-items: stretch;
     flex-direction: column;
@@ -566,7 +564,7 @@
     gap: 0.5rem;
   }
 
-  .dashboard-pulse__grid dt {
+  .dashboard-pulse__label {
     font-size: 0.65rem;
   }
 }

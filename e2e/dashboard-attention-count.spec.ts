@@ -50,7 +50,10 @@ async function openDashboard(page: Page, origin: string) {
 test("attention summary includes a batch beyond the initial six cards", async ({ page, baseURL }) => {
   if (!baseURL || new URL(baseURL).hostname !== "localhost") throw new Error("The fixture requires localhost");
   const count = await openDashboard(page, new URL(baseURL).origin);
-  await expect(page.getByText("Fixture batch 7", { exact: true })).toHaveCount(0);
+  // The redesigned dashboard surfaces attention items above the initial card page,
+  // while the paginated batch grid still keeps the seventh card out of view.
+  const queue = page.locator("section").filter({ has: page.getByRole("heading", { name: "Review before the next record" }) });
+  await expect(queue.getByRole("link", { name: /Fixture batch 7/ })).toBeVisible();
   await expect(count).toHaveText("1");
 });
 

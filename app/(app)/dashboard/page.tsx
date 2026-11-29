@@ -135,7 +135,7 @@ export default function DashboardPage() {
       <header className="dashboard-hero" data-testid="dashboard-sticky-header">
         <div className="dashboard-hero__topline">
           <span className="dashboard-eyebrow">Morning handoff</span>
-          <span className="dashboard-hero__date">{activeBatchCount} active {activeBatchCount === 1 ? "batch" : "batches"}</span>
+          <span className="dashboard-hero__date">Active batches: {dashboardItems ? formatCount(activeBatchCount) : "—"}</span>
         </div>
         <div className="dashboard-hero__main">
           <div className="min-w-0 max-w-2xl">
@@ -164,7 +164,7 @@ export default function DashboardPage() {
           </div>
           <Link href={priorityHref} className="dashboard-next-action__link">{priorityLabel}<ArrowUpRight className="size-4" aria-hidden="true" /></Link>
         </div>
-        <div className="dashboard-pulse">
+        <div className="dashboard-pulse" data-testid="dashboard-summary">
           <div className="flex items-start justify-between gap-3">
             <div>
               <p className="dashboard-card-kicker"><ClipboardCheck className="size-4" aria-hidden="true" />Operational pulse</p>
@@ -173,21 +173,24 @@ export default function DashboardPage() {
             <span className="dashboard-pulse__mark" aria-hidden="true" />
           </div>
           <dl className="dashboard-pulse__grid">
-            <div><dt>Active batches</dt><dd>{dashboardItems ? formatCount(activeBatchCount) : "—"}</dd></div>
-            <div><dt>Needs attention</dt><dd className={needsAttentionCount ? "text-warning-ink" : undefined}>{needsAttentionCount == null ? "—" : formatCount(needsAttentionCount)}</dd></div>
-            <div><dt>Open tasks</dt><dd>{openTaskCount == null ? "—" : formatCount(openTaskCount)}</dd></div>
+            <div><p className="dashboard-pulse__label">Active batches</p><p className="dashboard-pulse__value">{dashboardItems ? formatCount(activeBatchCount) : "—"}</p></div>
+            <div><p className="dashboard-pulse__label">Needs attention</p><p className={cn("dashboard-pulse__value", needsAttentionCount ? "text-warning-ink" : undefined)}>{needsAttentionCount == null ? "—" : formatCount(needsAttentionCount)}</p></div>
+            <div><p className="dashboard-pulse__label">Open tasks</p><p className="dashboard-pulse__value">{openTaskCount == null ? "—" : formatCount(openTaskCount)}</p></div>
           </dl>
         </div>
       </section>
 
       {attentionBatches.length > 0 && <DashboardAttentionQueue items={attentionBatches} />}
 
+      <FarmOnboardingBanner />
+      <PendingInvitesBanner />
+
       {dashboardItems && dashboardItems.length > 0 && (
         <section id="batches" className="space-y-4" aria-labelledby="dashboard-batches-heading">
           <div className="dashboard-section-heading">
             <div>
               <p className="dashboard-eyebrow">Farm records</p>
-              <h2 id="dashboard-batches-heading" className="dashboard-section-title">Your batches</h2>
+              <h2 id="dashboard-batches-heading" aria-label="Batches" className="dashboard-section-title">Your batches</h2>
               <p className="mt-1 text-sm text-muted-foreground">Open a batch to review its history or record the next event.</p>
             </div>
             <span className="dashboard-section-count">{formatCount(dashboardItems.length)} total</span>
@@ -209,9 +212,6 @@ export default function DashboardPage() {
           </search>
         </section>
       )}
-
-      <FarmOnboardingBanner />
-      <PendingInvitesBanner />
 
       {!isManager && taskCount > 0 && (
         <section className="dashboard-task-card" aria-labelledby="dashboard-today-tasks">
