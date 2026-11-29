@@ -180,6 +180,8 @@ export default function DashboardPage() {
         </div>
       </section>
 
+      {attentionBatches.length > 0 && <DashboardAttentionQueue items={attentionBatches} />}
+
       {dashboardItems && dashboardItems.length > 0 && (
         <section id="batches" className="space-y-4" aria-labelledby="dashboard-batches-heading">
           <div className="dashboard-section-heading">
@@ -309,6 +311,34 @@ export default function DashboardPage() {
 
       {isManager && archivedBatches && archivedBatches.length > 0 && <ArchivedBatches batches={archivedBatches} />}
     </PageContainer>
+  );
+}
+
+function DashboardAttentionQueue({ items }: { items: BatchDashboardItem[] }) {
+  const visibleItems = items.slice(0, 3);
+  return (
+    <section className="dashboard-attention-queue" aria-labelledby="dashboard-attention-heading">
+      <div className="dashboard-section-heading">
+        <div>
+          <p className="dashboard-eyebrow">Needs attention</p>
+          <h2 id="dashboard-attention-heading" className="dashboard-section-title">Review before the next record</h2>
+        </div>
+        <span className="dashboard-section-count">{formatCount(items.length)} {items.length === 1 ? "batch" : "batches"}</span>
+      </div>
+      <div className="dashboard-attention-queue__list">
+        {visibleItems.map((item) => (
+          <Link key={item.batch.id} href={`/batches/${item.batch.id}`} className="dashboard-attention-queue__item">
+            <span className="dashboard-attention-queue__icon"><AlertCircle className="size-4" aria-hidden="true" /></span>
+            <span className="min-w-0 flex-1">
+              <span className="block truncate text-sm font-bold">{item.batch.name}</span>
+              <span className="mt-1 block truncate text-xs text-muted-foreground">{getAttentionReason(item)}</span>
+            </span>
+            <ChevronRight className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+          </Link>
+        ))}
+      </div>
+      {items.length > visibleItems.length && <p className="mt-3 text-xs text-muted-foreground">+ {formatCount(items.length - visibleItems.length)} more in your batches.</p>}
+    </section>
   );
 }
 
