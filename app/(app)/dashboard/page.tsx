@@ -19,6 +19,7 @@ import {
 import { toast } from "sonner";
 import { useArchivedBatches, useCreateBatch, useDashboardBatches, useRestoreBatch } from "@/hooks/use-batches";
 import { useHandlerTaskQueueSummary, useTaskQueue, useTaskSummary } from "@/hooks/use-operations";
+import { usePendingInvites } from "@/hooks/use-reference";
 import { useAuth } from "@/lib/auth-context";
 import { ApiError } from "@/lib/api-client";
 import { formatDate, isFutureDate, todayIso } from "@/lib/format";
@@ -47,6 +48,7 @@ import { BatchMetricStrip, type BatchMetricStripItem } from "@/components/dashbo
 import { PageContainer } from "@/components/page-header";
 import { formatTaskDeadline } from "@/components/tasks/handler-task-ui";
 import { ArchivedBatchDeleteAction } from "@/components/archived-batch-delete-action";
+import { getDashboardPriority } from "@/lib/dashboard-priority.mjs";
 import {
   Dialog,
   DialogContent,
@@ -96,7 +98,8 @@ export default function DashboardPage() {
   const { data: archivedBatches } = useArchivedBatches(isManager);
   const handlerTaskQueue = useTaskQueue("NOW", !isManager);
   const { data: handlerTaskSummary } = useHandlerTaskQueueSummary(!isManager);
-  const { data: taskSummary } = useTaskSummary({}, Boolean(user?.farmId));
+  const { data: taskSummary, isError: taskSummaryError } = useTaskSummary({}, Boolean(user?.farmId));
+  const { data: pendingInvites } = usePendingInvites(!isManager && user?.farmId == null);
   const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
   const [search, setSearch] = useState("");
   const [stageFilter, setStageFilter] = useState("all");
@@ -119,27 +122,29 @@ export default function DashboardPage() {
   const openTaskCount = taskSummary?.open ?? null;
   const firstName = user?.fullName?.trim().split(/\s+/)[0] ?? "there";
   const priorityItem = attentionBatches[0] ?? null;
-  const hasBatches = Boolean(dashboardItems && dashboardItems.length > 0);
-  const priorityHref = priorityItem
-    ? `/batches/${priorityItem.batch.id}`
-    : openTaskCount && openTaskCount > 0
-      ? "/tasks"
-      : hasBatches
-        ? "#batches"
-        : user?.farmId != null
-          ? "#create-batch"
-          : "#pending-invites";
-  const priorityLabel = priorityItem
-    ? `Open ${priorityItem.batch.name}`
-    : openTaskCount && openTaskCount > 0
-      ? t("dashboard.viewAllTasks")
-      : hasBatches
-        ? "Review batches"
-        : user?.farmId != null
-          ? "Create first batch"
-          : "Check pending invites";
-  const priorityTitle = priorityItem
-    ? `${priorityItem.batch.name} needs a closer look`
+  const basePriority = getDashboardPriority({
+    attentionBatchId: priorityItem?.batch.id ?? null,
+    attentionBatchName: priorityItem?.batch.name ?? null,
+    openTaskCount,
+    batchCount: dashboardItems?.length ?? null,
+    hasFarm: user?.farmId != null,
+  });
+  const priority = taskSummaryError && dashboardItems != null && user?.farmId != null && openTaskCount == null
+    ? {
+        kind: "error",
+        href: dashboardItems && dashboardItems.length > 0 ? "#batches" : "#create-batch",
+        label: dashboardItems && dashboardItems.length > 0 ? "Review batches" : "Create first batch",
+      }
+    : basePriority;
+  const hasPendingInvites = Boolean(pendingInvites && pendingInvites.length > 0);
+  const priorityHref = priority.href;
+  const priorityLabel = priority.kind === "tasks" ? t("dashboard.viewAllTasks") : priority.label;
+  const priorityTitle = priority.kind === "loading"
+    ? "Checking the farm pulse"
+    : priority.kind === "error"
+      ? "Task status unavailable"
+      : priorityItem
+        ? `${priorityItem.batch.name} needs a closer look`
     : openTaskCount && openTaskCount > 0
       ? "There is work waiting"
       : dashboardItems?.length === 0 && user?.farmId != null
@@ -147,8 +152,14 @@ export default function DashboardPage() {
         : dashboardItems?.length === 0
           ? "Connect to a farm"
           : "Review today’s work";
-  const priorityDescription = priorityItem
-    ? getAttentionReason(priorityItem)
+  const priorityDescription = priority.kind === "loading"
+    ? "Checking live records and task status."
+    : priority.kind === "error"
+      ? dashboardItems?.length === 0
+        ? "The task summary is unavailable; create the first batch to begin the handoff."
+        : "The task summary is unavailable; continue with the recorded batch work."
+      : priorityItem
+        ? getAttentionReason(priorityItem)
     : openTaskCount && openTaskCount > 0
       ? `${formatCount(openTaskCount)} open ${openTaskCount === 1 ? "task is" : "tasks are"} ready in the task list.`
       : dashboardItems?.length === 0 && user?.farmId != null
@@ -182,14 +193,18 @@ export default function DashboardPage() {
         </div>
       </header>
 
-      <section className="dashboard-command-grid" aria-label="Farm status">
+      <section id="dashboard-command" className="dashboard-command-grid" aria-label="Farm status">
         <div className={cn("dashboard-next-action", priorityItem && "dashboard-next-action--attention")}>
           <div className="dashboard-card-kicker"><Activity className="size-4" aria-hidden="true" />Next action</div>
           <div className="mt-5 min-w-0">
             <h2 className="dashboard-next-action__title">{priorityTitle}</h2>
             <p className="dashboard-next-action__description">{priorityDescription}</p>
           </div>
-          <Link href={priorityHref} className="dashboard-next-action__link">{priorityLabel}<ArrowUpRight className="size-4" aria-hidden="true" /></Link>
+          {priority.kind === "loading" ? (
+            <span className="dashboard-next-action__link" aria-live="polite">{priorityLabel}</span>
+          ) : priority.kind === "invites" && !hasPendingInvites ? null : (
+            <Link href={priorityHref} className="dashboard-next-action__link">{priorityLabel}<ArrowUpRight className="size-4" aria-hidden="true" /></Link>
+          )}
         </div>
         <div className="dashboard-pulse" data-testid="dashboard-summary">
           <div className="flex items-start justify-between gap-3">

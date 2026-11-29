@@ -1,0 +1,2 @@
+FAIL guard:set-open-tasks. the model forbids set-open-tasks(-1) but the implementation accepted it Steps: set-open-tasks(-1).
+FAIL guard:set-batches. the model forbids set-batches(-1) but the implementation accepted it Steps: set-batches(-1).

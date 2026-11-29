@@ -1,0 +1,39 @@
+ts	id	event	commit	hash	note	result
+2026-11-29T04:39:47Z	waived-app-app-dashboard-page-tsx	waive	a4be42e		The page component is view glue; dashboard priority routing is extracted to lib/dashboard-priority.mjs and live routes are covered by Playwright.	waived
+2026-11-29T04:39:47Z	waived-app-globals-css	waive	a4be42e		Dashboard CSS is presentation glue; responsive behavior is covered by 100x shots and the focused mobile suite.	waived
+2026-11-29T04:39:58Z	dashboard-state	add	a4be42e	c3fd2bf7e965ba6c	Dashboard priority input contains nullable non-negative counts, an optional positive attention batch, and a boolean farm scope.	unchecked
+2026-11-29T04:39:58Z	dashboard-transitions	add	a4be42e	c3fd2bf7e965ba6c	Changing attention, task, batch, or farm-scope inputs recomputes the primary priority without mutating the previous state.	unchecked
+2026-11-29T04:39:58Z	dashboard-preconditions	add	a4be42e	c3fd2bf7e965ba6c	Negative counts and non-positive attention IDs are refused before they can become dashboard state.	unchecked
+2026-11-29T04:39:59Z	dashboard-postconditions	add	a4be42e	c3fd2bf7e965ba6c	After each accepted input change, the priority destination follows attention, tasks, batches, farm creation, then pending invites in that order.	unchecked
+2026-11-29T04:39:59Z	dashboard-invariants	add	a4be42e	c3fd2bf7e965ba6c	Every reachable dashboard state has evidence-ordered priority and a known batch, task, or dashboard anchor destination.	unchecked
+2026-11-29T04:40:00Z	dashboard-liveness	add	a4be42e	c3fd2bf7e965ba6c	After any loaded dashboard snapshot, a primary action destination is eventually available under strong fairness.	unchecked
+2026-11-29T04:40:05Z	dashboard-state	run	a4be42e	c3fd2bf7e965ba6c	exit 0, 1 s	holds
+2026-11-29T04:40:06Z	dashboard-transitions	run	a4be42e	c3fd2bf7e965ba6c	exit 0, 1 s	holds
+2026-11-29T04:40:08Z	dashboard-preconditions	run	a4be42e	c3fd2bf7e965ba6c	exit 0, 0.9 s	holds
+2026-11-29T04:40:09Z	dashboard-postconditions	run	a4be42e	c3fd2bf7e965ba6c	exit 0, 0.9 s	holds
+2026-11-29T04:40:10Z	dashboard-invariants	run	a4be42e	c3fd2bf7e965ba6c	exit 0, 0.9 s	holds
+2026-11-29T04:40:12Z	dashboard-liveness	run	a4be42e	c3fd2bf7e965ba6c	exit 0, 1 s	holds
+2026-11-29T04:51:01Z	dashboard-state	run	a4be42e	22937bb2f846f508	exit 0, 0.9 s	holds
+2026-11-29T04:51:02Z	dashboard-transitions	run	a4be42e	22937bb2f846f508	exit 0, 1 s	holds
+2026-11-29T04:51:04Z	dashboard-preconditions	run	a4be42e	22937bb2f846f508	exit 0, 1.5 s	holds
+2026-11-29T04:51:06Z	dashboard-postconditions	run	a4be42e	22937bb2f846f508	exit 0, 1.9 s	holds
+2026-11-29T04:51:08Z	dashboard-invariants	run	a4be42e	22937bb2f846f508	exit 0, 1.2 s	holds
+2026-11-29T04:51:10Z	dashboard-liveness	run	a4be42e	22937bb2f846f508	exit 0, 1.4 s	holds
+2026-11-29T04:51:12Z	dashboard-state	sync	a4be42e	22937bb2f846f508	Loading priority is now explicit; reran exhaustive model after the helper change.	holds
+2026-11-29T04:51:12Z	dashboard-transitions	sync	a4be42e	22937bb2f846f508	Loading priority is now explicit; reran exhaustive model after the helper change.	holds
+2026-11-29T04:51:13Z	dashboard-preconditions	sync	a4be42e	22937bb2f846f508	Loading priority is now explicit; reran exhaustive model after the helper change.	holds
+2026-11-29T04:51:13Z	dashboard-postconditions	sync	a4be42e	22937bb2f846f508	Loading priority is now explicit; reran exhaustive model after the helper change.	holds
+2026-11-29T04:51:14Z	dashboard-invariants	sync	a4be42e	22937bb2f846f508	Loading priority is now explicit; reran exhaustive model after the helper change.	holds
+2026-11-29T04:51:14Z	dashboard-liveness	sync	a4be42e	22937bb2f846f508	Loading priority is now explicit; reran exhaustive model after the helper change.	holds
+2026-11-29T04:56:13Z	dashboard-state	run	a4be42e	932147f94f14650d	exit 0, 1.2 s	holds
+2026-11-29T04:56:15Z	dashboard-transitions	run	a4be42e	932147f94f14650d	exit 0, 1.3 s	holds
+2026-11-29T04:56:17Z	dashboard-preconditions	run	a4be42e	932147f94f14650d	exit 0, 1.5 s	holds
+2026-11-29T04:56:19Z	dashboard-postconditions	run	a4be42e	932147f94f14650d	exit 0, 1.5 s	holds
+2026-11-29T04:56:21Z	dashboard-invariants	run	a4be42e	932147f94f14650d	exit 0, 1.4 s	holds
+2026-11-29T04:56:23Z	dashboard-liveness	run	a4be42e	932147f94f14650d	exit 0, 1.2 s	holds
+2026-11-29T04:56:24Z	dashboard-state	sync	a4be42e	932147f94f14650d	Task-summary unknown now stays loading for farm-scoped snapshots; reran exhaustive model.	holds
+2026-11-29T04:56:24Z	dashboard-transitions	sync	a4be42e	932147f94f14650d	Task-summary unknown now stays loading for farm-scoped snapshots; reran exhaustive model.	holds
+2026-11-29T04:56:25Z	dashboard-preconditions	sync	a4be42e	932147f94f14650d	Task-summary unknown now stays loading for farm-scoped snapshots; reran exhaustive model.	holds
+2026-11-29T04:56:25Z	dashboard-postconditions	sync	a4be42e	932147f94f14650d	Task-summary unknown now stays loading for farm-scoped snapshots; reran exhaustive model.	holds
+2026-11-29T04:56:26Z	dashboard-invariants	sync	a4be42e	932147f94f14650d	Task-summary unknown now stays loading for farm-scoped snapshots; reran exhaustive model.	holds
+2026-11-29T04:56:26Z	dashboard-liveness	sync	a4be42e	932147f94f14650d	Task-summary unknown now stays loading for farm-scoped snapshots; reran exhaustive model.	holds

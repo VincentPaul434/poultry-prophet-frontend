@@ -1,0 +1,2 @@
+FAIL inv:priority-is-evidence-routed. priority no longer follows evidence ordering Steps: set-batches(0).
+FAIL post:set-batches. batch route must preserve the evidence ordering Steps: set-batches(0).
