@@ -53,7 +53,13 @@ function RecordBatchOption({ batch, origin, onSelected }: { batch: Batch; origin
     : `${batch.name}. ${batch.currentPopulation} of ${batch.initialPopulation} birds. ${stage}.`;
 
   function handleSelect() {
-    router.push(getLoggingHref(batch.id, origin, true));
+    const href = getLoggingHref(batch.id, origin, true);
+    if (navigator.onLine && "serviceWorker" in navigator) {
+      // The worker caches this document before displaying it, so an immediate offline reload can reuse it.
+      window.location.assign(href);
+    } else {
+      router.push(href);
+    }
     window.requestAnimationFrame(onSelected);
   }
 
