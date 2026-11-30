@@ -579,6 +579,7 @@ const tagalogText: Record<string, string> = {
   "Batch cost": "Gastos ng pangkat",
   "Report limitations": "Mga limitasyon ng ulat",
   "Information to review": "Impormasyong susuriin",
+  "Reported missing": "Iniulat na nawawala",
   "Recorded deaths": "Naitalang namatay",
   "View details": "Tingnan ang detalye",
   "recorded through": "ang naitala hanggang",

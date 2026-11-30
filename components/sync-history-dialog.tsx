@@ -3,6 +3,9 @@
 import { useState } from "react";
 import { AlertCircle, CheckCircle2, Clock3, Loader2, RefreshCw } from "lucide-react";
 import { useLocale } from "@/components/locale-provider";
+import { SyncSummary } from "@/components/sync-summary";
+import { useAuth } from "@/lib/auth-context";
+import { useNetworkStatus } from "@/hooks/use-network-status";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -48,19 +51,25 @@ export function SyncHistoryDialog({
   snapshot,
   onSyncNow,
   onReviewIssues,
+  hasArchivedCopies,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   snapshot: SyncSnapshot;
   onSyncNow: () => Promise<void>;
   onReviewIssues: () => void;
+  hasArchivedCopies: boolean;
 }) {
   const { display: displayText, language, t } = useLocale();
+  const { authRequired } = useAuth();
+  const online = useNetworkStatus();
   const [syncing, setSyncing] = useState(false);
   const [syncError, setSyncError] = useState("");
   const taglish = language === "taglish";
   const entries = snapshot.history.slice(0, 12);
-  const canSync = snapshot.storageAvailable && snapshot.connection !== "OFFLINE" && snapshot.connection !== "AUTH_REQUIRED" && !syncing;
+  const needsSignIn = authRequired || snapshot.connection === "AUTH_REQUIRED"
+    || snapshot.items.some(item => item.status === "AUTH_REQUIRED");
+  const canSync = online && snapshot.connection !== "OFFLINE" && snapshot.storageAvailable && !needsSignIn && !syncing;
 
   async function syncNow() {
     setSyncing(true);
@@ -82,12 +91,9 @@ export function SyncHistoryDialog({
           <DialogDescription>{t("sync.historyDescription")}</DialogDescription>
         </DialogHeader>
 
-        <div className="flex items-center justify-between gap-3 rounded-xl border bg-muted/30 px-3 py-2.5 text-sm" role="status">
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border bg-muted/30 px-3 py-2.5 text-sm">
           <span className="text-muted-foreground">{taglish ? "Kasalukuyang katayuan" : "Current status"}</span>
-          <span className="flex items-center gap-2 font-semibold">
-            {snapshot.connection === "SYNCING" ? <Loader2 className="size-4 animate-spin" aria-hidden="true" /> : snapshot.connection === "OFFLINE" ? <AlertCircle className="size-4 text-warning-ink" aria-hidden="true" /> : <CheckCircle2 className="size-4 text-success" aria-hidden="true" />}
-            {snapshot.connection === "SYNCING" ? (taglish ? "Ipinapadala…" : "Sending…") : snapshot.connection === "OFFLINE" ? "Offline" : snapshot.pendingCount > 0 ? `${snapshot.pendingCount} ${t("sync.pending").toLowerCase()}` : "Online"}
-          </span>
+          <SyncSummary snapshot={snapshot} onReview={onReviewIssues} />
         </div>
 
         {entries.length === 0 ? (
@@ -119,7 +125,7 @@ export function SyncHistoryDialog({
 
         {syncError && <p role="alert" className="text-sm text-destructive">{syncError}</p>}
         <DialogFooter>
-          {snapshot.issueCount > 0 && <Button type="button" variant="outline" className="min-h-11" onClick={onReviewIssues}>{t("sync.reviewOutbox")}</Button>}
+          {hasArchivedCopies && <Button type="button" variant="outline" className="min-h-11" onClick={onReviewIssues}>{taglish ? "Mga naka-save na kopya" : "Saved copies"}</Button>}
           <Button type="button" className="min-h-11" disabled={!canSync} onClick={() => void syncNow()}>
             {syncing ? <Loader2 className="size-4 animate-spin" aria-hidden="true" /> : <RefreshCw className="size-4" aria-hidden="true" />}
             {t("sync.tryNow")}

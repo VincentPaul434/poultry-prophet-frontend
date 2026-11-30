@@ -85,7 +85,7 @@ export function HandlerTaskDetailDialog({
       <DialogContent className="max-h-[calc(100dvh-2rem)] w-[calc(100%-1rem)] overflow-y-auto sm:max-w-lg">
         <DialogHeader>
           <DialogTitle>{task.title}</DialogTitle>
-          <DialogDescription>{t("tasks.handlerDetailHint")}</DialogDescription>
+          <DialogDescription>{t(completed ? "tasks.handlerCompletedHint" : "tasks.handlerDetailHint")}</DialogDescription>
         </DialogHeader>
         <div className="space-y-4">
           <div className="rounded-xl border bg-muted/20 p-4">
@@ -100,7 +100,7 @@ export function HandlerTaskDetailDialog({
           {task.pendingSync && <p className="rounded-xl border border-warning-border bg-warning-muted/60 px-3 py-2 text-sm text-warning-ink">{t("tasks.handlerPendingHint")}</p>}
         </div>
         <DialogFooter>
-          <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>{t("common.cancel")}</Button>
+          <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>{t(completed ? "common.close" : "common.cancel")}</Button>
           {!completed && task.sourceType === "VACCINATION_PLAN" && <VaccinationTaskAction task={task} />}
           {!completed && task.sourceType !== "VACCINATION_PLAN" && <Button type="button" className="min-h-11" disabled={pending || task.pendingSync} onClick={() => onDone(task, note.trim() || null)}><CheckCircle2 className="size-4" />{t("tasks.markDone")}</Button>}
         </DialogFooter>

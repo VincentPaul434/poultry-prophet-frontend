@@ -41,8 +41,7 @@ export function DataRefreshControl() {
     }
   }
 
-  return <Button type="button" variant="outline" title={t("refresh.interval")} className="min-h-12 shrink-0 gap-2 rounded-xl px-4" disabled={refreshing || !online || authRequired} aria-busy={refreshing} onClick={() => void refresh()}>
+  return <Button type="button" variant="ghost" size="icon" aria-label={t(refreshing ? "refresh.refreshing" : "refresh.action")} title={t("refresh.action")} className="size-11 shrink-0 text-muted-foreground" disabled={refreshing || !online || authRequired} aria-busy={refreshing} onClick={() => void refresh()}>
     <RefreshCw aria-hidden="true" className={refreshing ? "size-4 animate-spin motion-reduce:animate-none" : "size-4"} />
-    {t(refreshing ? "refresh.refreshing" : "refresh.action")}
   </Button>;
 }

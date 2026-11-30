@@ -14,6 +14,7 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
+import { SyncSummary } from "@/components/sync-summary";
 import { SyncHistoryDialog } from "@/components/sync-history-dialog";
 
 const recordLabels: Record<string, string> = {
@@ -62,12 +63,13 @@ function measurementDetails(item: OutboxOperation, taglish: boolean): string[] {
   });
 }
 
-/**
- * A deliberately small field-friendly connection control.
- * The queue, retries, and conflict state remain in OfflineSyncProvider;
- * handlers only see the one action they can understand.
- */
-export function SyncStatusIndicator({ compact = false, iconOnly = false }: { compact?: boolean; iconOnly?: boolean }) {
+type SyncStatusProps = {
+  compact?: boolean;
+  iconOnly?: boolean;
+  handlerHistory?: { open: boolean; onOpenChange: (open: boolean) => void };
+};
+
+export function SyncStatusIndicator({ compact = false, iconOnly = false, handlerHistory }: SyncStatusProps) {
   const { display: displayText } = useDisplayLocale();
   const { snapshot, syncNow } = useOfflineSync();
   const { user } = useAuth();
@@ -83,7 +85,13 @@ export function SyncStatusIndicator({ compact = false, iconOnly = false }: { com
   const [retryError, setRetryError] = useState("");
   const [archiveConfirmId, setArchiveConfirmId] = useState<string | null>(null);
   const [archiveCache, setArchiveCache] = useState<{ scope: string | null; items: OutboxOperation[] }>({ scope: null, items: [] });
-  const [historyOpen, setHistoryOpen] = useState(false);
+  const [managerHistoryOpen, setManagerHistoryOpen] = useState(false);
+  const historyOpen = handlerHistory?.open ?? managerHistoryOpen;
+  const setHistoryOpen = handlerHistory?.onOpenChange ?? setManagerHistoryOpen;
+  function reviewIssues() {
+    setHistoryOpen(false);
+    setIssuesOpen(true);
+  }
   const archiveScope = user?.farmId ? `${user.userId}:${user.farmId}` : null;
   const archivedCopies = archiveCache.scope === archiveScope ? archiveCache.items : [];
   useEffect(() => {
@@ -221,52 +229,55 @@ export function SyncStatusIndicator({ compact = false, iconOnly = false }: { com
 
   return (
     <>
-      <div className="flex items-center gap-1">
-        {canAct ? (
+      {handlerHistory ? <SyncSummary snapshot={snapshot} onReview={reviewIssues} /> : (
+        <div className="flex items-center gap-1">
+          {canAct ? (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => void handleAction()}
+              disabled={isBusy || (snapshot.connection === "OFFLINE" && !hasIssues && archivedCopies.length === 0)}
+              className={cn(
+                "min-h-11 max-w-full gap-2 rounded-full bg-background/95 text-xs shadow-[var(--shadow-interactive-lift)]",
+                compact ? cn("min-w-11 justify-center px-2", !iconOnly && "min-[390px]:px-3") : "px-3"
+              )}
+              aria-label={label}
+            >
+              {content}
+            </Button>
+          ) : (
+            <div
+              className={cn(
+                "flex min-h-11 max-w-full items-center gap-2 rounded-full text-xs",
+                compact ? cn("min-w-11 justify-center px-2", !iconOnly && "min-[390px]:px-3") : "px-3"
+              )}
+              role="status"
+              aria-label={label}
+            >
+              {content}
+            </div>
+          )}
           <Button
             type="button"
-            variant="outline"
-            size="sm"
-            onClick={() => void handleAction()}
-            disabled={isBusy || (snapshot.connection === "OFFLINE" && !hasIssues && archivedCopies.length === 0)}
-            className={cn(
-              "min-h-11 max-w-full gap-2 rounded-full bg-background/95 text-xs shadow-[var(--shadow-interactive-lift)]",
-              compact ? cn("min-w-11 justify-center px-2", !iconOnly && "min-[390px]:px-3") : "px-3"
-            )}
-            aria-label={label}
+            variant="ghost"
+            size="icon"
+            className="relative min-h-11 min-w-11 rounded-full"
+            aria-label={t("sync.openHistory")}
+            onClick={() => setHistoryOpen(true)}
           >
-            {content}
+            <Bell className="size-4" aria-hidden="true" />
+            {(pending > 0 || hasIssues) && <span className="absolute right-2 top-2 size-2 rounded-full bg-warning-ink" aria-hidden="true" />}
           </Button>
-        ) : (
-          <div
-            className={cn(
-              "flex min-h-11 max-w-full items-center gap-2 rounded-full text-xs",
-              compact ? cn("min-w-11 justify-center px-2", !iconOnly && "min-[390px]:px-3") : "px-3"
-            )}
-            role="status"
-            aria-label={label}
-          >
-            {content}
-          </div>
-        )}
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon"
-          className="relative min-h-11 min-w-11 rounded-full"
-          aria-label={t("sync.openHistory")}
-          onClick={() => setHistoryOpen(true)}
-        >
-          <Bell className="size-4" aria-hidden="true" />
-          {(pending > 0 || hasIssues) && <span className="absolute right-2 top-2 size-2 rounded-full bg-warning-ink" aria-hidden="true" />}
-        </Button>
-      </div>
+        </div>
+      )}
       <SyncHistoryDialog
         open={historyOpen}
         onOpenChange={setHistoryOpen}
         snapshot={snapshot}
         onSyncNow={syncNow}
-        onReviewIssues={() => { setHistoryOpen(false); setIssuesOpen(true); }}
+        onReviewIssues={reviewIssues}
+        hasArchivedCopies={archivedCopies.length > 0}
       />
       <Dialog open={issuesOpen} onOpenChange={setIssuesOpen}>
         <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto">

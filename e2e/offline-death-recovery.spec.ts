@@ -12,6 +12,11 @@ for (const [choice, observation, expectedDetails] of [
   const origin = new URL(baseURL).origin;
   const user = { userId: 8, farmId: 1, role: "HANDLER", email: "fixture@example.test", fullName: "Fixture Handler" };
   const sent: Array<{ operationId: string; payload: Record<string, unknown> }> = [];
+  const batch = { id: 42, name: "Fixture batch" };
+  const bootstrap = {
+    userId: 8, farmId: 1, role: "HANDLER", batches: [batch], dashboard: [], products: [], tasks: [],
+    vaccinationPlans: { 42: [] }, overviews: { 42: { batch, recentRecords: [] } }, events: { 42: [] }, inputs: { 42: [] },
+  };
   let simulatedOffline = false;
   await page.addInitScript((profile) => {
     localStorage.setItem("pp_auth_session", JSON.stringify({ sessionId: "death-recovery-fixture", user: profile }));
@@ -29,11 +34,18 @@ for (const [choice, observation, expectedDetails] of [
       sent.push(...operations);
       return route.fulfill({ json: { results: operations.map((item) => ({ operationId: item.operationId, status: "APPLIED", serverId: 91 })) } });
     }
+    if (path === "/offline/reconcile-snapshot" && request.method() === "POST") {
+      return route.fulfill({ json: {
+        workingSet: { ...bootstrap, events: { 42: sent.map(item => ({ ...item.payload, operationId: item.operationId })) } },
+        reviews: { 42: {} }, sessions: {},
+      } });
+    }
     if (request.method() !== "GET") return route.abort("blockedbyclient");
     if (path === "/farm") return route.fulfill({ json: { id: 1, name: "Fixture farm" } });
     if (path === "/health") return route.fulfill({ json: { status: "UP" } });
     if (path === "/version") return route.fulfill({ json: { version: "test", offlineCapabilities: { protocolVersions: [2], commandReceipts: true, schemaReady: true, receiptEntityTypes: ["BATCH_EVENT"] } } });
-    if (path === "/offline/bootstrap") return route.fulfill({ json: { userId: 8, farmId: 1, batches: [], dashboard: [], products: [], tasks: [], vaccinationPlans: {}, overviews: {}, events: {}, inputs: {} } });
+    if (path === "/offline/bootstrap") return route.fulfill({ json: bootstrap });
+    if (path === "/sync/v2/history") return route.fulfill({ json: { entries: [] } });
     if (path === "/alerts/summary") return route.fulfill({ json: { activeTotal: 0, critical: 0, warning: 0, info: 0 } });
     if (path === "/tasks/summary") return route.fulfill({ json: { open: 0, late: 0, today: 0, upcoming: 0, noDueDate: 0, completed: 0, cancelled: 0 } });
     if (path === "/tasks/handler-queue/summary") return route.fulfill({ json: { now: 0, upcoming: 0, completed: 0, vaccinationReminders: 0 } });
@@ -84,4 +96,6 @@ for (const [choice, observation, expectedDetails] of [
     const db = await new Promise<IDBDatabase>((resolve, reject) => { const r = indexedDB.open("poultry-prophet-offline-v1"); r.onsuccess = () => resolve(r.result); r.onerror = () => reject(r.error); });
     return await new Promise<boolean>((resolve, reject) => { const r = db.transaction("outbox").objectStore("outbox").get("d13f40a2-7ca6-4f72-a987-7db8a13014e2"); r.onsuccess = () => resolve(r.result == null); r.onerror = () => reject(r.error); });
   })).toBe(true);
+  await page.keyboard.press("Escape");
+  await expect(page.getByLabel("Page tools").getByRole("status")).toContainText("Last sent");
 });

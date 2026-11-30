@@ -52,7 +52,7 @@ export function MobileAppHeader({ farmName, roleLabel, isManager, fullName, onPr
 
       <div
         data-testid="mobile-farm-identity"
-        className={cn("min-w-0 text-center", isManager ? "max-w-[calc(100%-8rem)]" : "w-full")}
+        className={cn("min-w-0 text-center", isManager ? "max-w-[calc(100%-12rem)]" : "w-full")}
       >
         <p className="truncate text-sm font-semibold leading-5 tracking-tight">{farmName}</p>
         <p className="truncate text-[11px] leading-4 text-muted-foreground">{roleLabel}</p>
@@ -62,23 +62,20 @@ export function MobileAppHeader({ farmName, roleLabel, isManager, fullName, onPr
         {isManager ? (
           <SyncStatusIndicator compact iconOnly />
         ) : (
-          <>
-            <SyncStatusIndicator compact iconOnly />
-            <Button
-              type="button"
-              variant="outline"
-              size="icon"
-              onClick={onProfileClick}
-              className="flex size-11 items-center justify-center rounded-full border bg-background text-foreground transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-ring/60"
-              aria-label={displayText("Open profile menu")}
-            >
-              <Avatar className="size-9">
-                <AvatarFallback className="bg-primary/15 text-xs font-bold text-primary">
-                  {initials(fullName)}
-                </AvatarFallback>
-              </Avatar>
-            </Button>
-          </>
+          <Button
+            type="button"
+            variant="outline"
+            size="icon"
+            onClick={onProfileClick}
+            className="flex size-11 items-center justify-center rounded-full border bg-background text-foreground transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-ring/60"
+            aria-label={displayText("Open profile menu")}
+          >
+            <Avatar className="size-9">
+              <AvatarFallback className="bg-primary/15 text-xs font-bold text-primary">
+                {initials(fullName)}
+              </AvatarFallback>
+            </Avatar>
+          </Button>
         )}
       </div>
     </header>
