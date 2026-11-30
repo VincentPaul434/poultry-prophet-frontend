@@ -7,6 +7,7 @@ const PREPARATION_CONCURRENCY = 3;
 const REQUEST_TIMEOUT_MS = 4000;
 const PREPARATION_BUDGET_MS = 20000;
 const assetFetches = new Map();
+const visitedRoutePreparations = new Map();
 
 async function withinPreparationDeadline(deadline, run) {
   const remaining = deadline - Date.now();
@@ -187,11 +188,28 @@ self.addEventListener("activate", (event) => {
   }).catch(() => {}));
 });
 
-// An open current-build page can retry retirement once all other pages close.
-// IndexedDB snapshots and the outbox are never part of shell-cache cleanup.
 self.addEventListener("message", (event) => {
-  if (event.data?.type !== "RETIRE_OLD_SHELL_CACHES" || event.data.version !== VERSION || !event.source?.id) return;
-  event.waitUntil(caches.open(CACHE_NAME).then(cache => retireOldShellCaches(cache, event.source.id)));
+  if (event.data?.version !== VERSION || !event.source?.id) return;
+  if (event.data.type === "RETIRE_OLD_SHELL_CACHES") {
+    // An open current-build page can retry retirement once all other pages close.
+    // IndexedDB snapshots and the outbox are never part of shell-cache cleanup.
+    event.waitUntil(caches.open(CACHE_NAME).then(cache => retireOldShellCaches(cache, event.source.id)));
+    return;
+  }
+  if (event.data.type !== "PREPARE_VISITED_BATCH_ROUTE" || event.source.type !== "window"
+      || new URL(event.source.url).origin !== self.location.origin || typeof event.data.path !== "string") return;
+  const route = batchRoute(event.data.path);
+  if (!route) return;
+
+  const path = `/batches/${route.id}${route.page ? `/${route.page}` : ""}`;
+  let preparation = visitedRoutePreparations.get(path);
+  if (!preparation) {
+    preparation = caches.open(CACHE_NAME).then(async (cache) => {
+      if (!await cache.match(path)) await precacheAppRoute(cache, path, Date.now() + PREPARATION_BUDGET_MS);
+    }).finally(() => visitedRoutePreparations.delete(path));
+    visitedRoutePreparations.set(path, preparation);
+  }
+  event.waitUntil(preparation);
 });
 
 // Background delivery must share both the foreground queue lease and the

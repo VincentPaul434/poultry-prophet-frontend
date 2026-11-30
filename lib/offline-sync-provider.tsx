@@ -116,46 +116,48 @@ export function OfflineSyncProvider({ children }: { children: ReactNode }) {
     storageAvailable: true,
   });
 
+  const refreshRevision = useRef(0);
   const refresh = useCallback(async () => {
+    const revision = ++refreshRevision.current;
     if (!user?.farmId) {
       setSnapshot((current) => ({ ...current, connection: isAuthenticated ? "AUTH_REQUIRED" : "OFFLINE", items: [], history: [], lastSuccessfulSync: null, pendingCount: 0, issueCount: 0, syncingCount: 0 }));
       return [] as OutboxOperation[];
     }
     try {
       const scope = `${user.userId}:${user.farmId}`;
-      const items = await listOutbox(user.userId, user.farmId);
+      const remoteHistory = typeof navigator !== "undefined" && navigator.onLine !== false && !isAuthRequired()
+        ? await syncApi.history().catch(() => null)
+        : null;
+      const [items, lastSuccessfulSync, history] = await Promise.all([
+        listOutbox(user.userId, user.farmId),
+        getLastSuccessfulSync(user.userId, user.farmId),
+        getSyncHistory(user.userId, user.farmId),
+      ]);
+      if (scopeRef.current !== scope) return [];
+      if (refreshRevision.current !== revision) return items;
       const pending = items.filter((item) => pendingStatuses([item.status])).length;
       const issues = items.filter((item) => ["CONFLICT", "REJECTED", "AUTH_REQUIRED"].includes(item.status)).length;
       const syncing = items.filter((item) => item.status === "SYNCING").length;
-      const remoteHistoryRequest = typeof navigator !== "undefined" && navigator.onLine !== false && !isAuthRequired()
-        ? syncApi.history().catch(() => null)
-        : Promise.resolve(null);
-      const [lastSuccessfulSync, history, remoteHistory] = await Promise.all([
-        getLastSuccessfulSync(user.userId, user.farmId),
-        getSyncHistory(user.userId, user.farmId),
-        remoteHistoryRequest,
-      ]);
-      if (scopeRef.current !== scope) return [];
-      const mergedHistory = remoteHistory
-        ? mergeSyncHistoryEntries(history, remoteHistory.entries.map((entry) => ({
-          operationId: entry.operationId,
-          entityType: entry.entityType,
-          batchId: entry.batchId,
-          occurredAt: entry.occurredAt,
-          queuedAt: entry.queuedAt,
-          updatedAt: entry.updatedAt,
-          status: entry.status,
-          ...(entry.syncedAt ? { syncedAt: entry.syncedAt } : {}),
-          ...(entry.lastErrorMessage ? { lastErrorMessage: entry.lastErrorMessage } : {}),
-        })))
-        : history;
+      const mergedHistory = mergeSyncHistoryEntries(history, (remoteHistory?.entries ?? []).map((entry) => ({
+        operationId: entry.operationId,
+        entityType: entry.entityType,
+        batchId: entry.batchId,
+        occurredAt: entry.occurredAt,
+        queuedAt: entry.queuedAt,
+        updatedAt: entry.updatedAt,
+        status: entry.status,
+        ...(entry.syncedAt ? { syncedAt: entry.syncedAt } : {}),
+        ...(entry.lastErrorMessage ? { lastErrorMessage: entry.lastErrorMessage } : {}),
+      })), items);
       setSnapshot((current) => ({ ...current, items, history: mergedHistory, pendingCount: pending, issueCount: issues, syncingCount: syncing, lastSuccessfulSync, storageAvailable: true }));
       return items;
     } catch {
-      setSnapshot((current) => ({ ...current, storageAvailable: false }));
+      if (refreshRevision.current === revision && scopeRef.current === currentScope) {
+        setSnapshot((current) => ({ ...current, storageAvailable: false }));
+      }
       return [] as OutboxOperation[];
     }
-  }, [isAuthenticated, user]);
+  }, [currentScope, isAuthenticated, user]);
 
   const hydrateOfflineBootstrap = useCallback(async () => {
     if (!user?.farmId || !isAuthenticated) return false;

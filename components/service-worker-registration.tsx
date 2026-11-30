@@ -2,11 +2,20 @@
 
 import { useEffect } from "react";
 import { getNavigationBuildId } from "next/dist/client/navigation-build-id";
+import { usePathname } from "next/navigation";
 import { toast } from "sonner";
 import { useLocale } from "@/components/locale-provider";
 
+function currentController(version: string) {
+  const controller = navigator.serviceWorker.controller;
+  if (!controller?.scriptURL) return null;
+  const script = new URL(controller.scriptURL);
+  return script.origin === window.location.origin && script.pathname === "/sw.js" && script.searchParams.get("version") === version ? controller : null;
+}
+
 export function ServiceWorkerRegistration() {
   const { t } = useLocale();
+  const pathname = usePathname();
   useEffect(() => {
     let failureReported = false;
     let refreshReported = false;
@@ -53,9 +62,7 @@ export function ServiceWorkerRegistration() {
     }
 
     const requestCacheRetirement = () => {
-      const controller = navigator.serviceWorker.controller;
-      if (!controller?.scriptURL || new URL(controller.scriptURL).searchParams.get("version") !== version) return;
-      controller.postMessage({ type: "RETIRE_OLD_SHELL_CACHES", version });
+      currentController(version)?.postMessage({ type: "RETIRE_OLD_SHELL_CACHES", version });
     };
     window.addEventListener("focus", requestCacheRetirement);
     void navigator.serviceWorker.register(`/sw.js?version=${encodeURIComponent(version)}`, {
@@ -108,11 +115,34 @@ export function ServiceWorkerRegistration() {
       };
       watchInstall();
       registration.addEventListener("updatefound", watchInstall);
-    }).catch(reportFailure);
+    }).catch((error) => {
+      // The browser can check the worker script on reload even when this
+      // deployment already controls the page and is usable offline.
+      if (!disposed && (navigator.onLine !== false || !currentController(version))) reportFailure(error);
+    });
     return () => {
       disposed = true;
       window.removeEventListener("focus", requestCacheRetirement);
     };
   }, [t]);
+
+  useEffect(() => {
+    if (!pathname || !/^\/batches\/[1-9]\d*(?:\/(?:data-entry|selection))?\/?$/.test(pathname) || !("serviceWorker" in navigator)) return;
+    const version = getNavigationBuildId();
+    if (!version) return;
+
+    // Client navigation loads Next route data. A reload needs the full HTML
+    // document for this path, with its own required assets.
+    const prepareRoute = () => {
+      if (navigator.onLine !== false) currentController(version)?.postMessage({ type: "PREPARE_VISITED_BATCH_ROUTE", version, path: pathname });
+    };
+    prepareRoute();
+    navigator.serviceWorker.addEventListener("controllerchange", prepareRoute);
+    window.addEventListener("online", prepareRoute);
+    return () => {
+      navigator.serviceWorker.removeEventListener("controllerchange", prepareRoute);
+      window.removeEventListener("online", prepareRoute);
+    };
+  }, [pathname]);
   return null;
 }

@@ -23,7 +23,7 @@ function readSeenSync(storageKey: string | null) {
 
 export function WelcomeBackSyncBanner() {
   const { snapshot } = useOfflineSync();
-  const { user } = useAuth();
+  const { user, authRequired } = useAuth();
   const { t, language } = useLocale();
   const [dismissed, setDismissed] = useState<{ scope: string | null; value: string | null }>({ scope: null, value: null });
   const scope = user?.farmId ? `${user.userId}:${user.farmId}` : null;
@@ -52,7 +52,9 @@ export function WelcomeBackSyncBanner() {
     } catch { /* The banner is optional when storage is unavailable. */ }
   }, [snapshot.history, storageKey, storedLastSeenSync]);
 
-  if (!storageKey || syncedWhileAway.length === 0) return null;
+  // Older confirmations cannot describe the outcome of records still on this device.
+  if (authRequired || snapshot.connection !== "ONLINE" || !snapshot.storageAvailable
+    || snapshot.items.length > 0 || !storageKey || syncedWhileAway.length === 0) return null;
 
   const latest = latestSyncedAt(syncedWhileAway);
   const message = syncedWhileAway.length === 1
