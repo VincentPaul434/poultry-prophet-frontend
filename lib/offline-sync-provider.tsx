@@ -17,6 +17,7 @@ import {
   commitAcknowledgedOfflineSnapshot,
   getSyncHistory,
   getLastSuccessfulSync,
+  getOfflineBootstrap,
   mergeSyncHistoryEntries,
   saveBatchEventSnapshot,
   saveBatchOverviewSnapshot,
@@ -261,9 +262,10 @@ export function OfflineSyncProvider({ children }: { children: ReactNode }) {
           let reconciled = false;
           if (candidates.length) {
             try {
+              const cached = await getOfflineBootstrap(user.userId, user.farmId);
               await reconcileAcknowledgedCommands(candidates, response.results, owner,
                 { userId: user.userId, farmId: user.farmId, role: user.role }, {
-                  snapshot: operations => offlineApi.reconcileSnapshot(operations, sessionScope),
+                  snapshot: operations => offlineApi.reconcileSnapshot(operations, sessionScope, cached?.role === user.role),
                   current: () => scopeRef.current === scope && getSessionScope() === sessionScope && !isAuthRequired(),
                   commit: commitAcknowledgedOfflineSnapshot,
                 });

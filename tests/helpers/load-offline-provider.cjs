@@ -7,7 +7,7 @@ function loadProvider(initial, send, options={}) {
   const calls=[];
   const db={
     listOutbox:async(u,f)=>structuredClone(rows.filter(r=>r.userId===u&&r.farmId===f)),
-    getLastSuccessfulSync:async()=>null,getDeviceId:async()=> 'isolated-device',setLastSuccessfulSync:async()=>{successfulSyncs++;},
+    getLastSuccessfulSync:async()=>null,getOfflineBootstrap:async()=>null,getDeviceId:async()=> 'isolated-device',setLastSuccessfulSync:async()=>{successfulSyncs++;},
     claimOutboxOperations:async(u,f,owner,now,lease)=>{
       const heads=new Map();for(const row of rows.filter(r=>r.userId===u&&r.farmId===f).sort((a,b)=>a.sequence-b.sequence))if(!heads.has(row.batchId))heads.set(row.batchId,row);
       const claimed=[...heads.values()].filter(r=>r.status==='PENDING');

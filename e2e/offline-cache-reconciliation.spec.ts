@@ -148,3 +148,46 @@ test("acknowledgement invalidates old custom-period reviews without touching ano
   });
   expect(value).toEqual({ own: null, other: { population: { totalDeaths: 7 } }, current: { population: { totalDeaths: 1 } } });
 });
+
+test("a scoped acknowledgement retains other batches and only advances its own claimed command", async ({ page }) => {
+  const state = await page.evaluate(async () => {
+    const db = (window as unknown as { offlineDb: TestDb & { saveOfflineBootstrap: (...args: unknown[]) => Promise<unknown> } }).offlineDb;
+    const userId = 7, farmId = 12;
+    const oldBatch = { id: 4, currentPopulation: 20 };
+    const updated = { id: 4, currentPopulation: 19 };
+    const unrelated = { id: 5, currentPopulation: 30 };
+    const initial = {
+      userId, farmId, role: "HANDLER", generatedAt: "2026-11-01T00:00:00Z",
+      batches: [oldBatch, unrelated], dashboard: [{ batch: oldBatch }, { batch: unrelated }],
+      products: [{ id: 1, quantityOnHand: 4 }], tasks: [{ id: 5, status: "TODO" }],
+      overviews: { 4: { batch: oldBatch }, 5: { batch: unrelated } },
+      events: { 4: [], 5: [{ id: 17 }] }, inputs: { 4: [], 5: [{ id: 18 }] },
+      vaccinationPlans: { 4: [], 5: [{ id: 19 }] },
+    };
+    await db.saveOfflineBootstrap(userId, farmId, initial, Date.now() - 10_000);
+    await db.saveDashboardSnapshot(userId, farmId, initial.dashboard, Date.now() - 10_000);
+    for (const [operationId, batchId] of [["fixture-acknowledged", 4], ["fixture-pending", 5]] as const) {
+      await db.putOutboxOperation({ userId, farmId, batchId, operationId, entityType: "BATCH_EVENT", schemaVersion: 1,
+        payload: {}, occurredAt: "2026-11-01T00:00:00Z", queuedAt: "2026-11-01T00:00:00Z" });
+    }
+    const claimed = await db.claimOutboxOperations(userId, farmId, "owner", Date.now(), 60_000);
+    const scoped = {
+      ...initial, batches: [updated], dashboard: [{ batch: updated }], tasks: [{ id: 5, status: "COMPLETED" }],
+      products: [{ id: 1, quantityOnHand: 3 }], overviews: { 4: { batch: updated } },
+      events: { 4: [] }, inputs: { 4: [] }, vaccinationPlans: { 4: [] },
+    };
+    const accepted = await db.commitAcknowledgedOfflineSnapshot([claimed[0]], "owner", scoped, {}, {}, Date.now(), [4]);
+    return { accepted, data: await db.getOfflineBootstrap(userId, farmId), dashboard: await db.getDashboardSnapshot(userId, farmId),
+      pending: await db.listOutbox(userId, farmId) };
+  });
+  expect(state).toMatchObject({
+    accepted: true,
+    data: {
+      batches: [{ id: 4, currentPopulation: 19 }, { id: 5, currentPopulation: 30 }],
+      events: { 5: [{ id: 17 }] }, inputs: { 5: [{ id: 18 }] }, vaccinationPlans: { 5: [{ id: 19 }] },
+      tasks: [{ id: 5, status: "COMPLETED" }], products: [{ quantityOnHand: 3 }],
+    },
+    dashboard: [{ batch: { id: 4, currentPopulation: 19 } }, { batch: { id: 5, currentPopulation: 30 } }],
+    pending: [{ operationId: "fixture-pending" }],
+  });
+});

@@ -64,3 +64,44 @@ for (const [type, payload] of [
   });
   assert.equal(value, true); assert.equal(committed, true);
 });
+
+test('only the acknowledged batches can be committed from a scoped response', async () => {
+  const op = operation('VACCINATION_PLAN', 'vaccination-receipt', 4, { planId: 9 });
+  const data = bootstrap();
+  data.dashboard = [{ batch: { id: 4 } }];
+  data.vaccinationPlans['4'] = [{ id: 9, batchId: 4, status: 'COMPLETED', completionOperationId: op.operationId }];
+  let committed = 0;
+  const dependencies = (scopedBatchIds) => ({
+    snapshot: async () => ({ scopedBatchIds, workingSet: data, reviews: { 4: {} }, sessions: {} }),
+    current: () => true,
+    commit: async (...args) => {
+      committed++;
+      assert.deepEqual(args[6], [4]);
+      return true;
+    },
+  });
+  const reconcile = (scopedBatchIds) => reconcileAcknowledgedCommands([op], [{ ...result(op.operationId), status: 'ALREADY_APPLIED' }], 'owner',
+    { userId: 7, farmId: 12, role: 'HANDLER' }, dependencies(scopedBatchIds));
+  await assert.rejects(reconcile([4, 5]), /scope/i);
+  await assert.rejects(reconcile([]), /scope/i);
+  data.dashboard = [];
+  await assert.rejects(reconcile([4]), /scope/i);
+  data.dashboard = [{ batch: { id: 4 } }];
+  assert.equal(await reconcile([4]), true);
+  assert.equal(committed, 1);
+});
+
+test('a scoped vaccine completion must match the acknowledged operation ID', async () => {
+  const op = operation('VACCINATION_PLAN', 'vaccination-receipt', 4, { planId: 9 });
+  const data = bootstrap();
+  data.dashboard = [{ batch: { id: 4 } }];
+  data.vaccinationPlans['4'] = [{ id: 9, batchId: 4, status: 'COMPLETED', completionOperationId: 'different-receipt' }];
+  let committed = false;
+  await assert.rejects(reconcileAcknowledgedCommands([op], [{ ...result(op.operationId), status: 'ALREADY_APPLIED' }], 'owner',
+    { userId: 7, farmId: 12, role: 'HANDLER' }, {
+      snapshot: async () => ({ scopedBatchIds: [4], workingSet: data, reviews: { 4: {} }, sessions: {} }),
+      current: () => true,
+      commit: async () => { committed = true; return true; },
+    }), /vaccine/i);
+  assert.equal(committed, false);
+});

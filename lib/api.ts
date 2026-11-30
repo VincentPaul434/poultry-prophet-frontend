@@ -146,8 +146,9 @@ export const syncApi = {
 
 export const offlineApi = {
   bootstrap: () => apiClient.get<import("./types").OfflineBootstrap>("/offline/bootstrap").then((r) => r.data),
-  reconcileSnapshot: (operations: { batchId: number; operationId: string; entityType: string; serverId: number | null }[], expectedSessionScope: string) =>
-    apiClient.post<{ workingSet: import("./types").OfflineBootstrap; reviews: Record<string, import("./types").SelectionReviewPayload>; sessions: Record<string, import("./types").SelectionSession[]>; deletedTaskIds?: number[] }>("/offline/reconcile-snapshot", { operations }, { _expectedSessionScope: expectedSessionScope } as SessionBoundRequestConfig).then(r => r.data),
+  reconcileSnapshot: (operations: { batchId: number; operationId: string; entityType: string; serverId: number | null }[], expectedSessionScope: string, scoped: boolean) =>
+    apiClient.post<import("./types").OfflineReconciliationSnapshot>("/offline/reconcile-snapshot", scoped ? { operations, scoped: true } : { operations },
+      { _expectedSessionScope: expectedSessionScope } as SessionBoundRequestConfig).then(r => r.data),
 };
 
 export const versionApi = {

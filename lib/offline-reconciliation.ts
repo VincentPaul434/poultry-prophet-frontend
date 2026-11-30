@@ -1,12 +1,12 @@
-import type { OfflineBootstrap, Role, SelectionReviewPayload, SelectionSession, SyncOperationResult } from "./types";
+import type { OfflineBootstrap, OfflineReconciliationSnapshot, Role, SelectionReviewPayload, SelectionSession, SyncOperationResult } from "./types";
 import type { OutboxOperation } from "./offline-db";
 
 type Scope = { userId: number; farmId: number; role: Role };
 type Dependencies = {
-  snapshot: (operations: { batchId: number; operationId: string; entityType: string; serverId: number | null }[]) => Promise<{ workingSet: OfflineBootstrap; reviews: Record<string, SelectionReviewPayload>; sessions: Record<string, SelectionSession[]>; deletedTaskIds?: number[] }>;
+  snapshot: (operations: { batchId: number; operationId: string; entityType: string; serverId: number | null }[]) => Promise<OfflineReconciliationSnapshot>;
   current: () => boolean;
   commit: (operations: OutboxOperation[], owner: string, data: OfflineBootstrap,
-    reviews: Record<string, SelectionReviewPayload>, sessions: Record<string, SelectionSession[]>, startedAt: number) => Promise<boolean>;
+    reviews: Record<string, SelectionReviewPayload>, sessions: Record<string, SelectionSession[]>, startedAt: number, scopedBatchIds?: number[]) => Promise<boolean>;
 };
 
 /** Do not remove receipts until the device has stored a fresh, scoped working set. */
@@ -22,6 +22,19 @@ export async function reconcileAcknowledgedCommands(
       || !Array.isArray(data.batches) || !Array.isArray(data.dashboard) || !Array.isArray(data.products) || !Array.isArray(data.tasks)
       || !data.events || !data.inputs || !data.overviews || !data.vaccinationPlans) throw new Error("The refreshed offline snapshot is incomplete or belongs to another account.");
   const batchIds = [...new Set(operations.map(item => item.batchId).filter(id => id > 0))];
+  const scopedBatchIds = snapshot.scopedBatchIds ?? undefined;
+  if (scopedBatchIds !== undefined) {
+    const scope = new Set(batchIds);
+    const matchesScope = (ids: number[]) =>
+      ids.length === scope.size && new Set(ids).size === scope.size && ids.every(id => scope.has(id));
+    const isWithinScope = (key: string) => String(Number(key)) === key && scope.has(Number(key));
+    if (!Array.isArray(scopedBatchIds) || !matchesScope(scopedBatchIds)
+        || !matchesScope(data.batches.map(batch => batch.id)) || !matchesScope(data.dashboard.map(row => row.batch.id))
+        || [data.events, data.inputs, data.overviews, data.vaccinationPlans, reviews, sessions]
+          .some(rows => !rows || !Object.keys(rows).every(isWithinScope))) {
+      throw new Error("The refreshed offline snapshot does not match the requested batch scope.");
+    }
+  }
   if (batchIds.some(id => !data.batches.some(batch => batch.id === id) || !data.overviews[String(id)]
       || !Array.isArray(data.events[String(id)]) || !Array.isArray(data.inputs[String(id)]) || !Array.isArray(data.vaccinationPlans[String(id)]))) {
     throw new Error("The refreshed offline snapshot does not include the affected batch.");
@@ -39,13 +52,17 @@ export async function reconcileAcknowledgedCommands(
         && Array.isArray(snapshot.deletedTaskIds) && snapshot.deletedTaskIds.includes(taskId);
       if (!data.tasks.some(task => task.id === taskId) && !wasDeleted) throw new Error("The refreshed offline snapshot does not include the task.");
     }
-    if (item.entityType === "VACCINATION_PLAN" && !data.vaccinationPlans[key].some(plan => plan.id === Number(item.payload.planId))) throw new Error("The refreshed offline snapshot does not include the vaccine dose.");
+    if (item.entityType === "VACCINATION_PLAN" && !data.vaccinationPlans[key].some(plan =>
+      plan.id === Number(item.payload.planId) && (scopedBatchIds === undefined
+        || (plan.batchId === item.batchId && plan.id === result.serverId && plan.status === "COMPLETED" && plan.completionOperationId === item.operationId)))) {
+      throw new Error("The refreshed offline snapshot does not include the acknowledged vaccine dose.");
+    }
     if (item.entityType === "DAILY_RECORD" && (!result.serverId || !data.overviews[key].recentRecords.some(record => record.id === result.serverId))) throw new Error("The refreshed offline snapshot does not include the measurement.");
     if ((item.entityType === "SELECTION_SESSION" || item.entityType === "SELECTION_SESSION_UPDATE")
       && (!result.serverId || !sessions[key]?.some(session => session.id === result.serverId))) throw new Error("The refreshed offline snapshot does not include the selection record.");
     if (item.entityType === "SEX_COMPOSITION" && !reviews[key]?.sexComposition) throw new Error("The refreshed offline snapshot does not include the sex count.");
   }
   if (!dependencies.current()) throw new Error("The session changed before offline records were saved.");
-  if (!await dependencies.commit(operations, owner, data, reviews, sessions, startedAt)) throw new Error("Offline records changed while refreshing; retry is required.");
+  if (!await dependencies.commit(operations, owner, data, reviews, sessions, startedAt, scopedBatchIds)) throw new Error("Offline records changed while refreshing; retry is required.");
   return true;
 }
