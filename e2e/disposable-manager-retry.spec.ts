@@ -111,7 +111,8 @@ test("manager retries product, expense and stock requests after lost server ackn
   expect(Number(matchingExpenses[0].amount)).toBe(120);
 
   await page.goto("/inputs");
-  await page.locator("article").filter({ hasText: productName }).getByRole("button", { name: "Add stock" }).click();
+  await page.locator("article").filter({ hasText: productName }).getByRole("button", { name: `More actions for ${productName}` }).click();
+  await page.getByRole("menuitem", { name: "Add stock" }).click();
   const stock = page.getByRole("dialog", { name: "Add stock" });
   await stock.getByLabel("Quantity purchased").fill("5");
   await stock.getByLabel("Price per vial").fill("10");

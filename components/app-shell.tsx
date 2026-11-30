@@ -23,6 +23,7 @@ import { NetworkStatusBanner } from "@/components/network-status-banner";
 import { SyncStatusIndicator } from "@/components/sync-status-indicator";
 import { DataRefreshControl } from "@/components/data-refresh-control";
 import { SyncReadinessBanner } from "@/components/sync-readiness-banner";
+import { WelcomeBackSyncBanner } from "@/components/welcome-back-sync-banner";
 import { MobileAppHeader } from "@/components/mobile-app-header";
 import { PoultryProphetMark } from "@/components/poultry-prophet-mark";
 import { RecordBatchPicker } from "@/components/record-batch-picker";
@@ -303,6 +304,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               <div className="flex shrink-0 items-center gap-3"><span className="hidden md:inline-flex"><SyncStatusIndicator /></span><DataRefreshControl /></div>
             </div>
             <SyncReadinessBanner />
+            <WelcomeBackSyncBanner />
             {compatibilityMismatch && (
               <div className="mt-3 mb-6 rounded-xl border border-destructive/30 bg-destructive/5 px-4 py-3 text-sm text-destructive md:mt-0" role="alert">
                 {displayText("Frontend/backend version mismatch. Frontend")}{" "}{frontendVersion}{displayText("; backend expects")}{" "}{" "}{release.data?.compatibleFrontendVersion}.

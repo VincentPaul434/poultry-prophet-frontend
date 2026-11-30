@@ -15,7 +15,9 @@ import { registerBackgroundSync } from "./background-registration";
 import {
   claimOutboxOperations,
   commitAcknowledgedOfflineSnapshot,
+  getSyncHistory,
   getLastSuccessfulSync,
+  mergeSyncHistoryEntries,
   saveBatchEventSnapshot,
   saveBatchOverviewSnapshot,
   saveBatchSnapshots,
@@ -33,6 +35,7 @@ import {
   type ActiveOutboxOperation,
   type OutboxOperation,
   type OutboxStatus,
+  type SyncHistoryEntry,
 } from "./offline-db";
 import type { SyncOperationsRequest } from "./types";
 
@@ -44,6 +47,7 @@ export interface SyncSnapshot {
   issueCount: number;
   syncingCount: number;
   items: ActiveOutboxOperation[];
+  history: SyncHistoryEntry[];
   lastSuccessfulSync: string | null;
   storageAvailable: boolean;
 }
@@ -107,13 +111,14 @@ export function OfflineSyncProvider({ children }: { children: ReactNode }) {
     issueCount: 0,
     syncingCount: 0,
     items: [],
+    history: [],
     lastSuccessfulSync: null,
     storageAvailable: true,
   });
 
   const refresh = useCallback(async () => {
     if (!user?.farmId) {
-      setSnapshot((current) => ({ ...current, connection: isAuthenticated ? "AUTH_REQUIRED" : "OFFLINE", items: [], pendingCount: 0, issueCount: 0, syncingCount: 0 }));
+      setSnapshot((current) => ({ ...current, connection: isAuthenticated ? "AUTH_REQUIRED" : "OFFLINE", items: [], history: [], lastSuccessfulSync: null, pendingCount: 0, issueCount: 0, syncingCount: 0 }));
       return [] as OutboxOperation[];
     }
     try {
@@ -122,9 +127,29 @@ export function OfflineSyncProvider({ children }: { children: ReactNode }) {
       const pending = items.filter((item) => pendingStatuses([item.status])).length;
       const issues = items.filter((item) => ["CONFLICT", "REJECTED", "AUTH_REQUIRED"].includes(item.status)).length;
       const syncing = items.filter((item) => item.status === "SYNCING").length;
-      const lastSuccessfulSync = await getLastSuccessfulSync(user.userId, user.farmId);
+      const remoteHistoryRequest = typeof navigator !== "undefined" && navigator.onLine !== false && !isAuthRequired()
+        ? syncApi.history().catch(() => null)
+        : Promise.resolve(null);
+      const [lastSuccessfulSync, history, remoteHistory] = await Promise.all([
+        getLastSuccessfulSync(user.userId, user.farmId),
+        getSyncHistory(user.userId, user.farmId),
+        remoteHistoryRequest,
+      ]);
       if (scopeRef.current !== scope) return [];
-      setSnapshot((current) => ({ ...current, items, pendingCount: pending, issueCount: issues, syncingCount: syncing, lastSuccessfulSync, storageAvailable: true }));
+      const mergedHistory = remoteHistory
+        ? mergeSyncHistoryEntries(history, remoteHistory.entries.map((entry) => ({
+          operationId: entry.operationId,
+          entityType: entry.entityType,
+          batchId: entry.batchId,
+          occurredAt: entry.occurredAt,
+          queuedAt: entry.queuedAt,
+          updatedAt: entry.updatedAt,
+          status: entry.status,
+          ...(entry.syncedAt ? { syncedAt: entry.syncedAt } : {}),
+          ...(entry.lastErrorMessage ? { lastErrorMessage: entry.lastErrorMessage } : {}),
+        })))
+        : history;
+      setSnapshot((current) => ({ ...current, items, history: mergedHistory, pendingCount: pending, issueCount: issues, syncingCount: syncing, lastSuccessfulSync, storageAvailable: true }));
       return items;
     } catch {
       setSnapshot((current) => ({ ...current, storageAvailable: false }));

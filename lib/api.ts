@@ -79,6 +79,7 @@ import type {
   TestLabStatus,
   SyncOperationsRequest,
   SyncOperationsResponse,
+  SyncHistoryResponse,
   SexComposition,
   CreateSexCompositionRequest,
   VaccinationProgram,
@@ -106,6 +107,7 @@ export const authApi = {
 };
 
 export const syncApi = {
+  history: (limit = 40) => apiClient.get<SyncHistoryResponse>("/sync/v2/history", { params: { limit } }).then((r) => r.data),
   operations: async (body: SyncOperationsRequest, expectedSessionScope?: string) => {
     const config: SessionBoundRequestConfig | undefined = expectedSessionScope === undefined
       ? undefined : { _expectedSessionScope: expectedSessionScope };
