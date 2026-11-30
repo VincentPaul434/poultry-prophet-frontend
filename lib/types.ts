@@ -1238,6 +1238,14 @@ export interface OfflineBootstrap {
   inputs: Record<string, FarmInputLog[]>;
 }
 
+export interface OfflineReconciliationSnapshot {
+  workingSet: OfflineBootstrap;
+  reviews: Record<string, SelectionReviewPayload>;
+  sessions: Record<string, SelectionSession[]>;
+  deletedTaskIds?: number[];
+  scopedBatchIds?: number[] | null;
+}
+
 export interface VersionInfo {
   application: string;
   version: string;

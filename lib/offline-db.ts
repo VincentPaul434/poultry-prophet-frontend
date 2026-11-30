@@ -710,11 +710,17 @@ export async function getOfflineBootstrap(userId: number, farmId: number) {
   return result?.data ?? null;
 }
 
+function mergeBatchRows<T>(previous: T[], refreshed: T[], batchId: (row: T) => number) {
+  const combined = new Map(previous.map(row => [batchId(row), row]));
+  for (const row of refreshed) combined.set(batchId(row), row);
+  return [...combined.values()];
+}
+
 /** Persist a freshly fetched working set and remove its claimed commands together. */
 export async function commitAcknowledgedOfflineSnapshot(
   operations: OutboxOperation[], owner: string, data: OfflineBootstrap,
   reviews: Record<string, SelectionReviewPayload>, sessions: Record<string, SelectionSession[]>,
-  requestStartedAt: number,
+  requestStartedAt: number, scopedBatchIds?: number[],
 ) {
   const first = operations[0];
   if (!first || !owner || !Number.isFinite(requestStartedAt) || data?.userId !== first.userId || data?.farmId !== first.farmId
@@ -747,12 +753,30 @@ export async function commitAcknowledgedOfflineSnapshot(
     await done;
     return false;
   }
+  // A scoped read cannot replace the farm-wide cache or carry forward a former role's data.
+  const previous = scopedBatchIds !== undefined ? fieldRow?.data : undefined;
+  if (scopedBatchIds !== undefined && (!previous || previous.role !== data.role)) {
+    await done;
+    return false;
+  }
+  const dashboard = previous
+    ? mergeBatchRows(dashboardRow?.items ?? previous.dashboard, data.dashboard, row => row.batch.id)
+    : data.dashboard;
+  const workingSet = previous ? {
+    ...data,
+    batches: mergeBatchRows(previous.batches, data.batches, batch => batch.id),
+    dashboard,
+    vaccinationPlans: { ...previous.vaccinationPlans, ...data.vaccinationPlans },
+    overviews: { ...previous.overviews, ...data.overviews },
+    events: { ...previous.events, ...data.events },
+    inputs: { ...previous.inputs, ...data.inputs },
+  } : data;
   const savedAt = new Date().toISOString();
   const farmKey = `${first.userId}:${first.farmId}`;
   const scope = { userId: first.userId, farmId: first.farmId, savedAt };
-  tx.objectStore(FIELD_STORE).put({ key: farmKey, ...scope, data });
+  tx.objectStore(FIELD_STORE).put({ key: farmKey, ...scope, data: workingSet });
   tx.objectStore(PRODUCT_STORE).put({ key: farmKey, ...scope, products: data.products });
-  tx.objectStore(DASHBOARD_STORE).put({ key: farmKey, ...scope, items: data.dashboard });
+  tx.objectStore(DASHBOARD_STORE).put({ key: farmKey, ...scope, items: dashboard });
   for (const batch of data.batches) tx.objectStore(SNAPSHOT_STORE).put({ key: `${farmKey}:${batch.id}`, ...scope, batch });
   for (const [batchId, overview] of Object.entries(data.overviews)) {
     tx.objectStore(OVERVIEW_STORE).put({ key: `${farmKey}:${batchId}`, ...scope, batchId: Number(batchId), overview });
