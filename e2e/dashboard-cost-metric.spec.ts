@@ -109,6 +109,29 @@ test.describe("Manager batch card metrics", () => {
 });
 
 
+test("aligns neighboring manager cards with different batch name lengths", async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== "chromium", "Laptop layout coverage.");
+  await page.setViewportSize({ width: 1024, height: 720 });
+  await page.addInitScript(profile => {
+    localStorage.setItem("pp_auth_session", JSON.stringify({ sessionId: "manager-card-layout", user: profile }));
+    localStorage.setItem("pp_language", "en");
+  }, manager);
+  await mockManagerBackend(page);
+  const second = { ...dashboard[0], batch: { ...batch, id: 8, name: "Pen B" } };
+  await page.route("**/api/backend/batches/dashboard", route => route.fulfill({ json: [...dashboard, second] }));
+  await page.goto("/dashboard");
+  const group = page.getByRole("region", { name: "No active alerts or count issues" });
+  const counts = group.getByRole("group", { name: "Count" });
+  await expect(counts).toHaveCount(2);
+  await page.evaluate(() => document.fonts.ready.then(() => true));
+  const boxes = await counts.evaluateAll(items => items.map(item => item.getBoundingClientRect().top));
+  expect(Math.abs(boxes[0] - boxes[1])).toBeLessThanOrEqual(1);
+  const cards = await group.locator('[data-slot="card"]').evaluateAll(items =>
+    items.map(item => item.getBoundingClientRect().right));
+  const rightEdge = await group.evaluate(element => element.getBoundingClientRect().right);
+  expect(Math.abs(cards[1] - rightEdge)).toBeLessThanOrEqual(1);
+});
+
 test("manager dashboard displays a current low-stock reminder", async ({ page, context }) => {
   await context.addInitScript((profile) => { localStorage.setItem("pp_auth_session", JSON.stringify({ sessionId: "low-stock", user: profile })); localStorage.setItem("pp_language", "en"); }, manager);
   await mockManagerBackend(page);
