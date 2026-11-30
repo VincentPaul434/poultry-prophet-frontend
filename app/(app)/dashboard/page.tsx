@@ -405,7 +405,7 @@ function ManagerBatchCard({ item, taskSummary, taskSummaryError }: { item: Batch
   const { batch } = item;
 
   return (
-    <Card className={cn("ledger-batch-card flex h-full flex-col", (item.batch.populationStatus === "RECONCILIATION_REQUIRED" || item.summary.activeAlertCount > 0) && "ledger-batch-card-attention")}>
+    <Card className={cn("ledger-batch-card flex h-full flex-col sm:row-span-3 sm:grid sm:grid-rows-subgrid", (item.batch.populationStatus === "RECONCILIATION_REQUIRED" || item.summary.activeAlertCount > 0) && "ledger-batch-card-attention")}>
       <BatchCardHeader item={item} />
       <CardContent className="px-3 pb-3 pt-3 sm:px-4 sm:pb-4">
         <BatchMetricStrip items={getBatchMetricItems(item, taskSummary, taskSummaryError, t)} />
