@@ -49,6 +49,24 @@ export interface OutboxOperation {
 
 export type ActiveOutboxOperation = OutboxOperation & { status: Exclude<OutboxStatus, "ARCHIVED"> };
 
+export type SyncHistoryStatus = "PENDING" | "SYNCED" | "FAILED";
+export interface SyncHistoryEntry {
+  operationId: string;
+  entityType: OfflineEntityType;
+  batchId: number;
+  occurredAt: string;
+  queuedAt: string;
+  updatedAt: string;
+  status: SyncHistoryStatus;
+  syncedAt?: string;
+  lastErrorMessage?: string;
+}
+
+interface StoredSyncHistory {
+  key: string;
+  entries: SyncHistoryEntry[];
+}
+
 export interface StoredBatchSnapshot {
   key: string;
   userId: number;
@@ -129,6 +147,7 @@ const SELECTION_SESSION_STORE = "selectionSessionSnapshots";
 const META_STORE = "syncMeta";
 const FIELD_STORE = "fieldBootstrapSnapshots";
 const OUTBOX_CHANGED = "pp-offline-outbox-changed";
+const SYNC_HISTORY_LIMIT = 40;
 
 let dbPromise: Promise<IDBDatabase> | null = null;
 
@@ -148,7 +167,11 @@ function requestResult<T>(request: IDBRequest<T>) {
 function transactionDone(transaction: IDBTransaction) {
   return new Promise<void>((resolve, reject) => {
     transaction.oncomplete = () => resolve();
-    transaction.onerror = () => reject(storageFailure(transaction.error, "Offline storage transaction failed."));
+    // IndexedDB can emit `error` for the request that caused an abort before
+    // the transaction's `abort` event. Wait for the latter so callers receive
+    // the actionable abort message and do not mistake a rolled-back write for
+    // an ordinary request failure.
+    transaction.onerror = () => undefined;
     transaction.onabort = () => reject(storageFailure(transaction.error, "Offline storage transaction was aborted."));
   });
 }
@@ -224,51 +247,94 @@ function openDatabase() {
   return dbPromise;
 }
 
+function syncHistoryKey(userId: number, farmId: number) {
+  return `syncHistory:${userId}:${farmId}`;
+}
+
+function historyEntryFromOperation(item: Pick<OutboxOperation, "operationId" | "entityType" | "batchId" | "occurredAt" | "queuedAt">, status: SyncHistoryStatus, updatedAt: string, lastErrorMessage?: string): SyncHistoryEntry {
+  return { operationId: item.operationId, entityType: item.entityType, batchId: item.batchId, occurredAt: item.occurredAt, queuedAt: item.queuedAt, updatedAt, status, ...(lastErrorMessage ? { lastErrorMessage } : {}) };
+}
+
+function historyStatusForOutboxStatus(status: OutboxStatus): SyncHistoryStatus {
+  return ["PENDING", "SYNCING", "RETRY_WAIT"].includes(status) ? "PENDING" : "FAILED";
+}
+
+export function mergeSyncHistoryEntries(entries: SyncHistoryEntry[], updates: SyncHistoryEntry[]) {
+  const merged = new Map(entries.map((entry) => [entry.operationId, entry]));
+  for (const update of updates) {
+    const previous = merged.get(update.operationId);
+    merged.set(update.operationId, {
+      ...previous,
+      ...update,
+      queuedAt: previous?.queuedAt ?? update.queuedAt,
+      occurredAt: previous?.occurredAt ?? update.occurredAt,
+    });
+  }
+  return [...merged.values()]
+    .sort((left, right) => Date.parse(right.updatedAt) - Date.parse(left.updatedAt))
+    .slice(0, SYNC_HISTORY_LIMIT);
+}
+
 export async function putOutboxOperation(operation: Omit<OutboxOperation, "sequence" | "status" | "attemptCount">) {
   const db = await openDatabase();
   const tx = db.transaction([OUTBOX_STORE, META_STORE], "readwrite");
-  const store = tx.objectStore(OUTBOX_STORE);
-  const existing = await requestResult(store.get(operation.operationId)) as OutboxOperation | undefined;
-  if (existing) {
-    // A command UUID binds immutable intent even before the first attempt.
-    // Identical duplicate saves are harmless, but must retain queue order,
-    // original queuedAt, claims, attempts and any unresolved result.
-    const canonicalPayload = (payload: Record<string, unknown>) => JSON.stringify(payload, (_key, value) =>
-      value && typeof value === "object" && !Array.isArray(value)
-        ? Object.fromEntries(Object.entries(value).sort(([left], [right]) => left.localeCompare(right)))
-        : value);
-    const identical = existing.schemaVersion === operation.schemaVersion
-      && existing.entityType === operation.entityType
-      && existing.userId === operation.userId && existing.farmId === operation.farmId
-      && existing.batchId === operation.batchId && existing.occurredAt === operation.occurredAt
-      && canonicalPayload(existing.payload) === canonicalPayload(operation.payload);
-    await transactionDone(tx);
-    if (!identical) throw new Error("This offline record already exists with different details. Its original queued record was preserved.");
-    return existing;
-  }
-  // A scheduled dose can only be completed once. After an offline reload its
-  // cached plan can still say SCHEDULED, so block a second intent while the
-  // first one is pending, uncertain, rejected, or waiting for review. This
-  // read shares the write transaction: another tab cannot race the check.
-  const planId = Number(operation.payload.planId);
-  if (operation.entityType === "VACCINATION_PLAN" && Number.isSafeInteger(planId) && planId > 0) {
-    const sameOwner = await requestResult(store.index("byUserFarm").getAll([operation.userId, operation.farmId])) as OutboxOperation[];
-    const duplicate = sameOwner.some((item) => item.entityType === "VACCINATION_PLAN"
-      && item.batchId === operation.batchId && Number(item.payload.planId) === planId);
-    if (duplicate) {
-      await transactionDone(tx);
-      throw new OfflineStorageError("This vaccination is already saved on this phone. Check its sync status or ask a manager to review it before recording again.", "VACCINATION_ALREADY_QUEUED");
+  const done = transactionDone(tx);
+  try {
+    const store = tx.objectStore(OUTBOX_STORE);
+    const existing = await requestResult(store.get(operation.operationId)) as OutboxOperation | undefined;
+    if (existing) {
+      // A command UUID binds immutable intent even before the first attempt.
+      // Identical duplicate saves are harmless, but must retain queue order,
+      // original queuedAt, claims, attempts and any unresolved result.
+      const canonicalPayload = (payload: Record<string, unknown>) => JSON.stringify(payload, (_key, value) =>
+        value && typeof value === "object" && !Array.isArray(value)
+          ? Object.fromEntries(Object.entries(value).sort(([left], [right]) => left.localeCompare(right)))
+          : value);
+      const identical = existing.schemaVersion === operation.schemaVersion
+        && existing.entityType === operation.entityType
+        && existing.userId === operation.userId && existing.farmId === operation.farmId
+        && existing.batchId === operation.batchId && existing.occurredAt === operation.occurredAt
+        && canonicalPayload(existing.payload) === canonicalPayload(operation.payload);
+      await done;
+      if (!identical) throw new Error("This offline record already exists with different details. Its original queued record was preserved.");
+      return existing;
     }
+    // A scheduled dose can only be completed once. After an offline reload its
+    // cached plan can still say SCHEDULED, so block a second intent while the
+    // first one is pending, uncertain, rejected, or waiting for review. This
+    // read shares the write transaction: another tab cannot race the check.
+    const planId = Number(operation.payload.planId);
+    if (operation.entityType === "VACCINATION_PLAN" && Number.isSafeInteger(planId) && planId > 0) {
+      const sameOwner = await requestResult(store.index("byUserFarm").getAll([operation.userId, operation.farmId])) as OutboxOperation[];
+      const duplicate = sameOwner.some((item) => item.entityType === "VACCINATION_PLAN"
+        && item.batchId === operation.batchId && Number(item.payload.planId) === planId);
+      if (duplicate) {
+        await done;
+        throw new OfflineStorageError("This vaccination is already saved on this phone. Check its sync status or ask a manager to review it before recording again.", "VACCINATION_ALREADY_QUEUED");
+      }
+    }
+    const meta = tx.objectStore(META_STORE);
+    const current = (await requestResult(meta.get("sequence")) as { value?: number } | undefined)?.value ?? 0;
+    const sequence = current + 1;
+    meta.put({ key: "sequence", value: sequence });
+    const record: OutboxOperation = { ...operation, sequence, status: "PENDING", attemptCount: 0 };
+    store.put(record);
+    const history = await requestResult(meta.get(syncHistoryKey(operation.userId, operation.farmId))) as StoredSyncHistory | undefined;
+    meta.put({
+      key: syncHistoryKey(operation.userId, operation.farmId),
+      entries: mergeSyncHistoryEntries(history?.entries ?? [], [historyEntryFromOperation(record, "PENDING", record.queuedAt)]),
+    } satisfies StoredSyncHistory);
+    await done;
+    emitChanged();
+    return record;
+  } catch (error) {
+    try {
+      await done;
+    } catch (transactionError) {
+      throw transactionError;
+    }
+    throw error;
   }
-  const meta = tx.objectStore(META_STORE);
-  const current = (await requestResult(meta.get("sequence")) as { value?: number } | undefined)?.value ?? 0;
-  const sequence = current + 1;
-  meta.put({ key: "sequence", value: sequence });
-  const record: OutboxOperation = { ...operation, sequence, status: "PENDING", attemptCount: 0 };
-  store.put(record);
-  await transactionDone(tx);
-  emitChanged();
-  return record;
 }
 
 // The read and claims share one transaction, so tabs cannot claim the same head.
@@ -299,12 +365,21 @@ export async function claimOutboxOperations(userId: number, farmId: number, owne
 
 export async function updateClaimedOutboxOperation(operationId: string, owner: string, patch: Partial<OutboxOperation> | null) {
   const db = await openDatabase();
-  const tx = db.transaction([OUTBOX_STORE], "readwrite");
+  const tx = db.transaction([OUTBOX_STORE, META_STORE], "readwrite");
   const store = tx.objectStore(OUTBOX_STORE);
+  const meta = tx.objectStore(META_STORE);
   const existing = await requestResult(store.get(operationId)) as OutboxOperation | undefined;
   const owned = existing?.status === "SYNCING" && existing.leaseOwner === owner;
   if (owned) {
-    if (patch) store.put({ ...existing, ...patch });
+    if (patch) {
+      const updated = { ...existing, ...patch };
+      store.put(updated);
+      const history = await requestResult(meta.get(syncHistoryKey(existing.userId, existing.farmId))) as StoredSyncHistory | undefined;
+      meta.put({
+        key: syncHistoryKey(existing.userId, existing.farmId),
+        entries: mergeSyncHistoryEntries(history?.entries ?? [], [historyEntryFromOperation(updated, historyStatusForOutboxStatus(updated.status), new Date().toISOString(), updated.lastErrorMessage)]),
+      } satisfies StoredSyncHistory);
+    }
     else store.delete(operationId);
   }
   await transactionDone(tx);
@@ -642,7 +717,7 @@ export async function commitAcknowledgedOfflineSnapshot(
     requestResult(tx.objectStore(OVERVIEW_STORE).getAll()) as Promise<StoredBatchOverviewSnapshot[]>,
     requestResult(tx.objectStore(EVENT_STORE).getAll()) as Promise<StoredBatchEventSnapshot[]>,
     requestResult(tx.objectStore(FIELD_STORE).get(`${first.userId}:${first.farmId}`)) as Promise<StoredOfflineBootstrap | undefined>,
-    requestResult(tx.objectStore(META_STORE).getAll()) as Promise<Array<{ key: string; savedAt?: string }>>,
+    requestResult(tx.objectStore(META_STORE).getAll()) as Promise<Array<{ key: string; savedAt?: string; entries?: SyncHistoryEntry[] }>>,
     requestResult(tx.objectStore(SELECTION_SESSION_STORE).getAll()) as Promise<StoredSelectionSessionSnapshot[]>,
   ]);
   const changedAfterStart = (row: { savedAt?: string } | undefined) => !!row?.savedAt && Date.parse(row.savedAt) >= requestStartedAt;
@@ -682,6 +757,14 @@ export async function commitAcknowledgedOfflineSnapshot(
     tx.objectStore(SELECTION_SESSION_STORE).put({ key: `${farmKey}:${batchId}`, ...scope, batchId: Number(batchId), sessions: values });
   }
   for (const item of operations) outbox.delete(item.operationId);
+  const syncHistory = metaRows.find((row) => row.key === syncHistoryKey(first.userId, first.farmId))?.entries ?? [];
+  tx.objectStore(META_STORE).put({
+    key: syncHistoryKey(first.userId, first.farmId),
+    entries: mergeSyncHistoryEntries(syncHistory, operations.map((item) => ({
+      ...historyEntryFromOperation(item, "SYNCED", savedAt),
+      syncedAt: savedAt,
+    }))),
+  } satisfies StoredSyncHistory);
   tx.objectStore(META_STORE).put({ key: `lastSuccessfulSync:${farmKey}`, value: savedAt });
   tx.objectStore(META_STORE).put({ key: `snapshotFence:${farmKey}`, value: Date.now() });
   await done;
@@ -1055,6 +1138,14 @@ export async function getLastSuccessfulSync(userId: number, farmId: number) {
   const result = await requestResult(tx.objectStore(META_STORE).get(`lastSuccessfulSync:${userId}:${farmId}`)) as { value?: string } | undefined;
   await transactionDone(tx);
   return result?.value ?? null;
+}
+
+export async function getSyncHistory(userId: number, farmId: number) {
+  const db = await openDatabase();
+  const tx = db.transaction([META_STORE], "readonly");
+  const result = await requestResult(tx.objectStore(META_STORE).get(syncHistoryKey(userId, farmId))) as StoredSyncHistory | undefined;
+  await transactionDone(tx);
+  return result?.entries ?? [];
 }
 
 // Remove cached copies after confirmed server deletion. Pending outbox entries are

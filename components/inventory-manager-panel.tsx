@@ -3,7 +3,7 @@
 import { useLocale as useDisplayLocale } from "@/components/locale-provider";
 
 import { useMemo, useState } from "react";
-import { Loader2, PackagePlus, Plus, Save } from "lucide-react";
+import { Bell, Loader2, MoreHorizontal, PackagePlus, Plus, Save } from "lucide-react";
 import { toast } from "sonner";
 import { todayIso } from "@/lib/format";
 import { useAdjustInventory, useCreateFarmProduct, useFarmProducts, usePendingInventoryReview, useRetryPendingInventory, useSetReorderLevel, useStockInProduct } from "@/hooks/use-operations";
@@ -14,6 +14,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { NativeSelect } from "@/components/ui/native-select";
@@ -59,6 +60,7 @@ export function InventoryManagerPanel() {
 
   const activeProducts = useMemo(() => (products ?? []).filter((item) => item.active), [products]);
   const selectedProduct = useMemo(() => activeProducts.find((item) => item.id === selectedId) ?? null, [activeProducts, selectedId]);
+  const reminderProduct = useMemo(() => activeProducts.find((item) => item.id === reminderProductId) ?? null, [activeProducts, reminderProductId]);
   const purchaseQuantity = Number(stockQuantity);
   const purchaseUnitCost = Number(stockUnitCost);
   const hasPurchaseUnitCost = stockUnitCost.trim() !== "" && Number.isFinite(purchaseUnitCost) && purchaseUnitCost >= 0;
@@ -108,6 +110,31 @@ export function InventoryManagerPanel() {
     setShowStock(true);
   }
 
+  function openReminderDialog(productId: number) {
+    const product = activeProducts.find((item) => item.id === productId);
+    setReminderProductId(productId);
+    setReminderLevel(product?.reorderLevel == null ? "" : String(product.reorderLevel));
+    setReminderError("");
+  }
+
+  function renderProductActions(item: (typeof activeProducts)[number]) {
+    return <DropdownMenu>
+      <DropdownMenuTrigger render={<Button type="button" variant="outline" size="icon-lg" className="min-h-11 min-w-11" aria-label={`More actions for ${item.brandName}`} />}>
+        <MoreHorizontal className="size-5" aria-hidden="true" />
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" sideOffset={8} className="w-52" aria-label={`Actions for ${item.brandName}`}>
+        <DropdownMenuItem className="min-h-11" onClick={() => openReminderDialog(item.id)}>
+          <Bell className="size-4" aria-hidden="true" />
+          {displayText("Low-stock reminder")}
+        </DropdownMenuItem>
+        <DropdownMenuItem className="min-h-11" onClick={() => openStockDialog(item.id)}>
+          <Plus className="size-4" aria-hidden="true" />
+          {displayText("Add stock")}
+        </DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>;
+  }
+
   return <section className="space-y-4" aria-labelledby="farm-products-heading">
     <div className="flex flex-col items-stretch gap-3 sm:flex-row sm:items-center sm:justify-between">
       <h2 id="farm-products-heading" className="flex items-center gap-2 text-base font-semibold"><PackagePlus className="hidden size-4 text-primary sm:inline" /> {displayText("Farm products and stock")}</h2>
@@ -117,11 +144,23 @@ export function InventoryManagerPanel() {
     <ManagerIntentRecovery intents={productRecovery.intents} ready={productRecovery.ready} isError={productRecovery.isError} busy={createProduct.isPending} describe={(intent) => `${intent.payload.brandName} · ${intent.payload.openingQuantity ?? 0} ${intent.payload.stockUnit} · ${displayText("Price per unit")} ${intent.payload.openingUnitCost ?? "—"}`} retry={(intent) => createProduct.mutateAsync(intent.payload)} />
     <ManagerIntentRecovery intents={stockRecovery.intents} ready={stockRecovery.ready} isError={stockRecovery.isError} busy={stockIn.isPending} describe={(intent) => `${activeProducts.find((item) => item.id === Number(intent.targetId))?.brandName ?? `${displayText("Product")} ${intent.targetId}`} · ${intent.payload.quantity} · ${intent.payload.stockDate ?? ""} · ${intent.payload.freeOfCharge ? displayText("Free or donated stock") : `${displayText("Price per unit")} ${intent.payload.purchaseUnitCost ?? "—"}`}`} retry={(intent) => stockIn.mutateAsync({ productId: Number(intent.targetId), body: intent.payload })} />
     <ManagerIntentRecovery intents={adjustmentRecovery.intents} ready={adjustmentRecovery.ready} isError={adjustmentRecovery.isError} busy={adjust.isPending} describe={(intent) => `${activeProducts.find((item) => item.id === Number(intent.targetId))?.brandName ?? `${displayText("Product")} ${intent.targetId}`} · ${intent.payload.quantityDelta} · ${intent.payload.reason}`} retry={(intent) => adjust.mutateAsync({ productId: Number(intent.targetId), body: intent.payload })} />
-    <Dialog open={reminderProductId != null} onOpenChange={(open) => { if (!open) setReminderProductId(null); }}>
-      <DialogContent><DialogHeader><DialogTitle>{displayText("Low-stock reminder")}</DialogTitle><DialogDescription>{displayText("Choose the remaining amount that should trigger a reminder. Leave blank to turn it off.")}</DialogDescription></DialogHeader>
-        <form onSubmit={async (event) => { event.preventDefault(); if (reminderProductId == null) return; setReminderError(""); try { await setReorder.mutateAsync({ productId: reminderProductId, reorderLevel: reminderLevel.trim() === "" ? null : Number(reminderLevel) }); setReminderProductId(null); toast.success("Reminder saved."); } catch { setReminderError("Could not save the reminder. Try again."); } }} className="space-y-3">
-          <Label htmlFor="reorder-level">{displayText("Remind at or below")}</Label><Input id="reorder-level" type="number" min="0" step="0.001" value={reminderLevel} onChange={(event) => setReminderLevel(event.target.value)} />{reminderError && <p role="alert" className="text-destructive">{reminderError}</p>}<Button type="submit" disabled={setReorder.isPending}>{displayText("Save reminder")}</Button>
+    <Dialog open={reminderProductId != null} onOpenChange={(open) => { if (!open && !setReorder.isPending) { setReminderProductId(null); setReminderError(""); } }}>
+      <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-md">
+        <DialogHeader>
+          <DialogTitle>{displayText("Low-stock reminder")}</DialogTitle>
+          <DialogDescription>{reminderProduct ? `For ${reminderProduct.brandName}. ${displayText("Choose the remaining amount that should trigger a reminder. Leave blank to turn it off.")}` : displayText("Choose the remaining amount that should trigger a reminder. Leave blank to turn it off.")}</DialogDescription>
+        </DialogHeader>
+        <form id="low-stock-reminder-form" onSubmit={async (event) => { event.preventDefault(); if (reminderProductId == null) return; setReminderError(""); try { await setReorder.mutateAsync({ productId: reminderProductId, reorderLevel: reminderLevel.trim() === "" ? null : Number(reminderLevel) }); setReminderProductId(null); setReminderError(""); toast.success("Reminder saved."); } catch { setReminderError("Could not save the reminder. Try again."); } }} className="space-y-4">
+          <div className="space-y-1.5">
+            <Label htmlFor="reorder-level">{displayText("Remind at or below")} <span className="font-normal text-muted-foreground">({reminderProduct?.stockUnit ?? displayText("unit")})</span></Label>
+            <Input id="reorder-level" type="number" inputMode="decimal" min="0" step="0.001" value={reminderLevel} onChange={(event) => setReminderLevel(event.target.value)} />
+          </div>
+          {reminderError && <p role="alert" className="text-sm text-destructive">{reminderError}</p>}
         </form>
+        <DialogFooter>
+          <Button type="button" variant="outline" onClick={() => { setReminderProductId(null); setReminderError(""); }} disabled={setReorder.isPending}>{displayText("Cancel")}</Button>
+          <Button type="submit" form="low-stock-reminder-form" disabled={setReorder.isPending}>{setReorder.isPending ? <Loader2 className="animate-spin" /> : <Save className="size-4" />} {displayText("Save reminder")}</Button>
+        </DialogFooter>
       </DialogContent>
     </Dialog>
     <div className="space-y-4">
@@ -203,23 +242,22 @@ export function InventoryManagerPanel() {
                 <p className="font-semibold tabular-nums">{inventoryValue == null ? "₱0.00" : `₱${inventoryValue.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}</p>
               </div>
             </div>
-            <Button type="button" variant="outline" className="mt-3 min-h-11 w-full" aria-label={`Set low-stock reminder for ${item.brandName}`} onClick={() => { setReminderProductId(item.id); setReminderLevel(item.reorderLevel == null ? "" : String(item.reorderLevel)); setReminderError(""); }}>{displayText("Low-stock reminder")}</Button>
-            <Button type="button" className="mt-4 h-11 w-full" onClick={() => openStockDialog(item.id)}><Plus className="size-4" /> {displayText("Add stock")}</Button>
+            <div className="mt-3 flex justify-end">{renderProductActions(item)}</div>
           </article>;
         })}
       </div>}
       {!isLoading && !isError && activeProducts.length > 0 && <div className="hidden overflow-hidden rounded-xl border md:block">
-        <Table>
+        <Table aria-label={displayText("Farm products and stock")}>
           <TableHeader className="bg-muted/40">
             <TableRow>
-              <TableHead className="min-w-52">{displayText("Product")}</TableHead>
-              <TableHead>{displayText("Type")}</TableHead>
-              <TableHead>{displayText("Unit")}</TableHead>
-              <TableHead className="text-right">{displayText("On hand")}</TableHead>
-              <TableHead className="text-right">{displayText("Average cost")}</TableHead>
-              <TableHead className="text-right">{displayText("Inventory value")}</TableHead>
-              <TableHead className="text-right">{displayText("Status")}</TableHead>
-              <TableHead className="text-right">{displayText("Action")}</TableHead>
+              <TableHead scope="col" className="min-w-52">{displayText("Product")}</TableHead>
+              <TableHead scope="col">{displayText("Type")}</TableHead>
+              <TableHead scope="col">{displayText("Unit")}</TableHead>
+              <TableHead scope="col" className="text-right">{displayText("On hand")}</TableHead>
+              <TableHead scope="col" className="text-right">{displayText("Average cost")}</TableHead>
+              <TableHead scope="col" className="text-right">{displayText("Inventory value")}</TableHead>
+              <TableHead scope="col" className="text-right">{displayText("Status")}</TableHead>
+              <TableHead scope="col" className="text-right">{displayText("Action")}</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
@@ -240,7 +278,7 @@ export function InventoryManagerPanel() {
                 <TableCell className="text-right tabular-nums">{averageUnitCost == null ? <span className="text-muted-foreground">—</span> : `₱${averageUnitCost.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 4 })}`}</TableCell>
                 <TableCell className="text-right tabular-nums">{inventoryValue == null ? <span className="text-muted-foreground">—</span> : `₱${inventoryValue.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}</TableCell>
                 <TableCell className="text-right">{item.lowStock ? <Badge variant="secondary">{displayText("Low stock")}</Badge> : item.valuationStatus === "UNVALUED" ? <Badge variant="outline">{displayText("Cost needed")}</Badge> : <Badge variant="secondary">{displayText("Tracked")}</Badge>}</TableCell>
-                <TableCell className="text-right"><Button type="button" size="sm" variant="outline" aria-label={`Set low-stock reminder for ${item.brandName}`} onClick={() => { setReminderProductId(item.id); setReminderLevel(item.reorderLevel == null ? "" : String(item.reorderLevel)); setReminderError(""); }}>Reminder</Button>{" "}<Button type="button" size="sm" variant="outline" onClick={() => openStockDialog(item.id)}><Plus className="size-4" /> {displayText("Add stock")}</Button></TableCell>
+                <TableCell className="text-right">{renderProductActions(item)}</TableCell>
               </TableRow>;
             })}
           </TableBody>

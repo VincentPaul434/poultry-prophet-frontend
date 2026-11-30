@@ -1206,6 +1206,23 @@ export interface SyncOperationsResponse {
   results: SyncOperationResult[];
 }
 
+export type ServerSyncHistoryStatus = "PENDING" | "SYNCED" | "FAILED";
+export interface ServerSyncHistoryEntry {
+  operationId: string;
+  entityType: SyncEntityType;
+  batchId: number;
+  occurredAt: string;
+  queuedAt: string;
+  updatedAt: string;
+  status: ServerSyncHistoryStatus;
+  syncedAt?: string | null;
+  lastErrorMessage?: string | null;
+  serverId?: number | null;
+}
+export interface SyncHistoryResponse {
+  entries: ServerSyncHistoryEntry[];
+}
+
 export interface OfflineBootstrap {
   farmId: number;
   userId: number;

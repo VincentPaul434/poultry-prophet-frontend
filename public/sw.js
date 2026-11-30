@@ -218,6 +218,18 @@ function backgroundRequest(request) {
   });
 }
 
+const SYNC_HISTORY_LIMIT = 40;
+function syncHistoryKey(userId, farmId) { return `syncHistory:${userId}:${farmId}`; }
+function mergeSyncHistory(entries, update) {
+  const merged = new Map((entries || []).map(entry => [entry.operationId, entry]));
+  const previous = merged.get(update.operationId);
+  merged.set(update.operationId, { ...previous, ...update, queuedAt: previous?.queuedAt || update.queuedAt, occurredAt: previous?.occurredAt || update.occurredAt });
+  return [...merged.values()].sort((left, right) => Date.parse(right.updatedAt) - Date.parse(left.updatedAt)).slice(0, SYNC_HISTORY_LIMIT);
+}
+function syncHistoryEntry(item, status, updatedAt, lastErrorMessage) {
+  return { operationId: item.operationId, entityType: item.entityType, batchId: item.batchId, occurredAt: item.occurredAt, queuedAt: item.queuedAt, updatedAt, status, ...(lastErrorMessage ? { lastErrorMessage } : {}) };
+}
+
 function backgroundTransaction(tx) {
   return new Promise((resolve, reject) => {
     tx.oncomplete = resolve;
@@ -285,9 +297,16 @@ async function backgroundSettle(db, item, owner, patch, result, requestStartedAt
   const tx = db.transaction(stores, "readwrite");
   const done = backgroundTransaction(tx);
   const store = tx.objectStore("outbox");
+  const metadata = tx.objectStore("syncMeta");
   const existing = await backgroundRequest(store.get(item.operationId));
   if (existing?.status === "SYNCING" && existing.leaseOwner === owner) {
-    if (patch) store.put({ ...existing, ...patch, leaseOwner: undefined, leaseUntil: undefined });
+    if (patch) {
+      const updated = { ...existing, ...patch, leaseOwner: undefined, leaseUntil: undefined };
+      store.put(updated);
+      const history = await backgroundRequest(metadata.get(syncHistoryKey(item.userId, item.farmId)));
+      const status = ["PENDING", "SYNCING", "RETRY_WAIT"].includes(updated.status) ? "PENDING" : "FAILED";
+      metadata.put({ key: syncHistoryKey(item.userId, item.farmId), entries: mergeSyncHistory(history?.entries, syncHistoryEntry(updated, status, new Date().toISOString(), updated.lastErrorMessage)) });
+    }
     else {
       const data = result.snapshot.workingSet, farmKey = `${item.userId}:${item.farmId}`;
       const [batchRows, dashboard, product, overviews, events, field, meta, sessions] = await Promise.all([
@@ -320,13 +339,14 @@ async function backgroundSettle(db, item, owner, patch, result, requestStartedAt
         tx.objectStore("batchEventSnapshots").put({ key: `${farmKey}:${batchId}`, ...scope, batchId: Number(batchId),
           events: [...merged.values()].sort((a, b) => b.eventDate.localeCompare(a.eventDate) || b.createdAt.localeCompare(a.createdAt)).slice(0, 200) });
       }
-      const metadata = tx.objectStore("syncMeta");
       for (const row of meta) {
         if (item.batchId > 0 && row.key.startsWith(`${prefix}${item.batchId}:${data.role}:`)) metadata.delete(row.key);
       }
       for (const [batchId, payload] of Object.entries(result.snapshot.reviews)) metadata.put({ key: `review:${farmKey}:${batchId}:${data.role}:[null,null,null]`, payload, savedAt });
       for (const [batchId, values] of Object.entries(result.snapshot.sessions)) tx.objectStore("selectionSessionSnapshots").put({ key: `${farmKey}:${batchId}`, ...scope, batchId: Number(batchId), sessions: values });
       store.delete(item.operationId);
+       const history = meta.find(value => value.key === syncHistoryKey(item.userId, item.farmId));
+       metadata.put({ key: syncHistoryKey(item.userId, item.farmId), entries: mergeSyncHistory(history?.entries, { ...syncHistoryEntry(item, "SYNCED", savedAt), syncedAt: savedAt }) });
       metadata.put({ key: `lastSuccessfulSync:${farmKey}`, value: savedAt });
       metadata.put({ key: `snapshotFence:${farmKey}`, value: Date.now() });
     }

@@ -244,7 +244,8 @@ test("manager can safely stop an uncertain expense after server fencing", async 
 test("a lost stock addition is recoverable after reload without a new operation", async ({ page, baseURL }) => {
   const calls = await setup(page, new URL(baseURL!).origin);
   await page.goto("/inputs");
-  await page.getByRole("button", { name: "Add stock" }).first().click();
+  await page.getByRole("button", { name: /More actions for/ }).first().click();
+  await page.getByRole("menuitem", { name: "Add stock" }).click();
   const dialog = page.getByRole("dialog", { name: "Add stock" });
   await dialog.getByLabel("Quantity purchased").fill("5");
   await dialog.getByLabel("Price per vial").fill("10");

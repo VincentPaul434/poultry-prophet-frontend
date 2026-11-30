@@ -4,7 +4,7 @@ import { useLocale as useDisplayLocale } from "@/components/locale-provider";
 
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import { AlertCircle, CheckCircle2, CloudOff, Loader2, LockKeyhole, RefreshCw, Wifi } from "lucide-react";
+import { AlertCircle, Bell, CheckCircle2, CloudOff, Loader2, LockKeyhole, RefreshCw, Wifi } from "lucide-react";
 import { toast } from "sonner";
 import { useLocale } from "@/components/locale-provider";
 import { useOfflineSync } from "@/lib/offline-sync-provider";
@@ -14,6 +14,7 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
+import { SyncHistoryDialog } from "@/components/sync-history-dialog";
 
 const recordLabels: Record<string, string> = {
   BATCH_EVENT: "Event",
@@ -82,6 +83,7 @@ export function SyncStatusIndicator({ compact = false, iconOnly = false }: { com
   const [retryError, setRetryError] = useState("");
   const [archiveConfirmId, setArchiveConfirmId] = useState<string | null>(null);
   const [archiveCache, setArchiveCache] = useState<{ scope: string | null; items: OutboxOperation[] }>({ scope: null, items: [] });
+  const [historyOpen, setHistoryOpen] = useState(false);
   const archiveScope = user?.farmId ? `${user.userId}:${user.farmId}` : null;
   const archivedCopies = archiveCache.scope === archiveScope ? archiveCache.items : [];
   useEffect(() => {
@@ -219,33 +221,53 @@ export function SyncStatusIndicator({ compact = false, iconOnly = false }: { com
 
   return (
     <>
-      {canAct ? (
+      <div className="flex items-center gap-1">
+        {canAct ? (
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => void handleAction()}
+            disabled={isBusy || (snapshot.connection === "OFFLINE" && !hasIssues && archivedCopies.length === 0)}
+            className={cn(
+              "min-h-11 max-w-full gap-2 rounded-full bg-background/95 text-xs shadow-[var(--shadow-interactive-lift)]",
+              compact ? cn("min-w-11 justify-center px-2", !iconOnly && "min-[390px]:px-3") : "px-3"
+            )}
+            aria-label={label}
+          >
+            {content}
+          </Button>
+        ) : (
+          <div
+            className={cn(
+              "flex min-h-11 max-w-full items-center gap-2 rounded-full text-xs",
+              compact ? cn("min-w-11 justify-center px-2", !iconOnly && "min-[390px]:px-3") : "px-3"
+            )}
+            role="status"
+            aria-label={label}
+          >
+            {content}
+          </div>
+        )}
         <Button
           type="button"
-          variant="outline"
-          size="sm"
-          onClick={() => void handleAction()}
-          disabled={isBusy || (snapshot.connection === "OFFLINE" && !hasIssues && archivedCopies.length === 0)}
-          className={cn(
-            "min-h-11 max-w-full gap-2 rounded-full bg-background/95 text-xs shadow-[var(--shadow-interactive-lift)]",
-            compact ? cn("min-w-11 justify-center px-2", !iconOnly && "min-[390px]:px-3") : "px-3"
-          )}
-          aria-label={label}
+          variant="ghost"
+          size="icon"
+          className="relative min-h-11 min-w-11 rounded-full"
+          aria-label={t("sync.openHistory")}
+          onClick={() => setHistoryOpen(true)}
         >
-          {content}
+          <Bell className="size-4" aria-hidden="true" />
+          {(pending > 0 || hasIssues) && <span className="absolute right-2 top-2 size-2 rounded-full bg-warning-ink" aria-hidden="true" />}
         </Button>
-      ) : (
-        <div
-          className={cn(
-            "flex min-h-11 max-w-full items-center gap-2 rounded-full text-xs",
-            compact ? cn("min-w-11 justify-center px-2", !iconOnly && "min-[390px]:px-3") : "px-3"
-          )}
-          role="status"
-          aria-label={label}
-        >
-          {content}
-        </div>
-      )}
+      </div>
+      <SyncHistoryDialog
+        open={historyOpen}
+        onOpenChange={setHistoryOpen}
+        snapshot={snapshot}
+        onSyncNow={syncNow}
+        onReviewIssues={() => { setHistoryOpen(false); setIssuesOpen(true); }}
+      />
       <Dialog open={issuesOpen} onOpenChange={setIssuesOpen}>
         <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto">
           <DialogHeader>

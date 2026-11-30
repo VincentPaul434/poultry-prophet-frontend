@@ -144,6 +144,70 @@ test("labels only products with demo stock history on mobile", async ({ page }, 
   await expect(ordinary.getByText(/Demo stock/)).toHaveCount(0);
 });
 
+test("refreshes the displayed stock after an addition without a manual reload", async ({ page }, testInfo) => {
+  await mockManagerBackend(page);
+  let stockOnHand = 10;
+  const product = {
+    id: 2,
+    brandName: "Vaccine A",
+    productType: "VACCINE",
+    stockUnit: "vial",
+    stockOnHand,
+    averageUnitCost: 10,
+    inventoryValue: 100,
+    valuationStatus: "VALUED",
+    active: true,
+    allowFractionalQuantity: false,
+    lowStock: false,
+  };
+
+  await page.route("**/api/backend/inventory/products?*", (route) => {
+    if (route.request().method() !== "GET") return route.fallback();
+    return route.fulfill({ json: [{ ...product, stockOnHand }] });
+  });
+  await page.route("**/api/backend/inventory/products/2/stock-ins", async (route) => {
+    const payload = route.request().postDataJSON() as { quantity: number; operationId?: string };
+    stockOnHand += Number(payload.quantity);
+    return route.fulfill({ json: {
+      id: 22,
+      farmProductId: 2,
+      movementType: "STOCK_IN",
+      quantityDelta: payload.quantity,
+      balanceAfter: stockOnHand,
+      unitCostSnapshot: 10,
+      inventoryValueDelta: Number(payload.quantity) * 10,
+      costStatus: "VALUED",
+      costedAt: "2026-11-30T00:00:00Z",
+      occurredAt: "2026-11-30T00:00:00Z",
+      batchId: null,
+      farmInputLogId: null,
+      financialTransactionId: null,
+      reversesMovementId: null,
+      reason: null,
+      recordedBy: 7,
+      operationId: payload.operationId ?? null,
+      averageUnitCostAfter: 10,
+      inventoryValueAfter: stockOnHand * 10,
+    } });
+  });
+
+  await page.goto("/inputs");
+  const visibleStock = (value: string) => {
+    const matches = page.getByText(`${value} vial`, { exact: true });
+    return testInfo.project.name.startsWith("mobile-chromium-") ? matches.first() : matches.nth(1);
+  };
+  await expect(visibleStock("10")).toBeVisible();
+  await page.getByRole("button", { name: "More actions for Vaccine A" }).first().click();
+  await page.getByRole("menuitem", { name: "Add stock" }).click();
+  const dialog = page.getByRole("dialog", { name: "Add stock" });
+  await dialog.getByLabel("Quantity purchased").fill("5");
+  await dialog.getByLabel("Price per vial").fill("10");
+  await dialog.getByRole("button", { name: "Record purchase" }).click();
+
+  await expect(dialog).toBeHidden();
+  await expect(visibleStock("15")).toBeVisible();
+});
+
 test("manager sets a low-stock threshold for an existing product", async ({ page }) => {
   await mockManagerBackend(page);
   let sent: unknown;
@@ -152,7 +216,8 @@ test("manager sets a low-stock threshold for an existing product", async ({ page
     { id: 2, brandName: "Vaccine A", productType: "VACCINE", stockUnit: "vial", stockOnHand: 5, active: true, lowStock: false, demoStockHistory: false },
   ] }));
   await page.goto("/inputs");
-  await page.getByRole("button", { name: "Set low-stock reminder for Vaccine A" }).first().click();
+  await page.getByRole("button", { name: "More actions for Vaccine A" }).first().click();
+  await page.getByRole("menuitem", { name: "Low-stock reminder" }).click();
   const dialog = page.getByRole("dialog", { name: "Low-stock reminder" });
   await dialog.getByLabel("Remind at or below").fill("5");
   await dialog.getByRole("button", { name: "Save reminder" }).click();
