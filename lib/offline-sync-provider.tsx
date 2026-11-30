@@ -15,6 +15,8 @@ import { registerBackgroundSync } from "./background-registration";
 import {
   claimOutboxOperations,
   commitAcknowledgedOfflineSnapshot,
+  compareBatchEvents,
+  getBatchEventSnapshot,
   getSyncHistory,
   getLastSuccessfulSync,
   getOfflineBootstrap,
@@ -38,7 +40,7 @@ import {
   type OutboxStatus,
   type SyncHistoryEntry,
 } from "./offline-db";
-import type { SyncOperationsRequest } from "./types";
+import type { BatchEvent, SyncOperationsRequest } from "./types";
 
 export type SyncConnection = "OFFLINE" | "CHECKING" | "ONLINE" | "SERVER_UNREACHABLE" | "SYNCING" | "AUTH_REQUIRED";
 
@@ -118,6 +120,9 @@ export function OfflineSyncProvider({ children }: { children: ReactNode }) {
   });
 
   const refreshRevision = useRef(0);
+  const publishedOutbox = useRef<{ session: string | null; items: ActiveOutboxOperation[] } | null>(null);
+  const remoteHistory = useRef<{ session: string; entries: SyncHistoryEntry[] } | null>(null);
+  const historyRequest = useRef<string | null>(null);
   const refresh = useCallback(async () => {
     const revision = ++refreshRevision.current;
     if (!user?.farmId) {
@@ -125,32 +130,66 @@ export function OfflineSyncProvider({ children }: { children: ReactNode }) {
       return [] as OutboxOperation[];
     }
     try {
-      const scope = `${user.userId}:${user.farmId}`;
-      const remoteHistory = typeof navigator !== "undefined" && navigator.onLine !== false && !isAuthRequired()
-        ? await syncApi.history().catch(() => null)
-        : null;
+      const { userId, farmId } = user;
+      const scope = `${userId}:${farmId}`;
+      const session = getSessionScope();
+      const isCurrent = () => scopeRef.current === scope && getSessionScope() === session;
       const [items, lastSuccessfulSync, history] = await Promise.all([
-        listOutbox(user.userId, user.farmId),
-        getLastSuccessfulSync(user.userId, user.farmId),
-        getSyncHistory(user.userId, user.farmId),
+        listOutbox(userId, farmId),
+        getLastSuccessfulSync(userId, farmId),
+        getSyncHistory(userId, farmId),
       ]);
-      if (scopeRef.current !== scope) return [];
+      if (!isCurrent()) return [];
       if (refreshRevision.current !== revision) return items;
+
+      // Both foreground sync and the service worker commit the saved event and
+      // remove its queued copy together. Show the saved copy before publishing the empty queue.
+      const prior = publishedOutbox.current?.session === session ? publishedOutbox.current.items : [];
+      const activeIds = new Set(items.map(item => item.operationId));
+      const syncedIds = new Set(history.filter(entry => entry.status === "SYNCED").map(entry => entry.operationId));
+      const acknowledgedEvents = prior.filter(item => item.entityType === "BATCH_EVENT"
+        && !activeIds.has(item.operationId) && syncedIds.has(item.operationId));
+      const acknowledgedIds = new Set(acknowledgedEvents.map(item => item.operationId));
+      const updatedBatches = await Promise.all([...new Set(acknowledgedEvents.map(item => item.batchId))].map(async batchId => [
+        batchId, await getBatchEventSnapshot(userId, farmId!, batchId),
+      ] as const));
+      if (!isCurrent()) return [];
+      if (refreshRevision.current !== revision) return items;
+      for (const [batchId, saved] of updatedBatches) {
+        if (!saved) continue;
+        const confirmed = saved.filter(event => event.operationId && acknowledgedIds.has(event.operationId));
+        for (const [key, existing] of queryClient.getQueriesData<BatchEvent[]>({ queryKey: qk.batches.eventsRoot(batchId) })) {
+          const { limit = 200 } = key.at(-1) as { limit?: number };
+          const events = new Map((existing ?? saved).map(event => [event.id, event]));
+          for (const event of confirmed) events.set(event.id, event);
+          queryClient.setQueryData(key, [...events.values()].sort(compareBatchEvents).slice(0, limit));
+        }
+      }
+      publishedOutbox.current = { session, items };
       const pending = items.filter((item) => pendingStatuses([item.status])).length;
       const issues = items.filter((item) => ["CONFLICT", "REJECTED", "AUTH_REQUIRED"].includes(item.status)).length;
       const syncing = items.filter((item) => item.status === "SYNCING").length;
-      const mergedHistory = mergeSyncHistoryEntries(history, (remoteHistory?.entries ?? []).map((entry) => ({
-        operationId: entry.operationId,
-        entityType: entry.entityType,
-        batchId: entry.batchId,
-        occurredAt: entry.occurredAt,
-        queuedAt: entry.queuedAt,
-        updatedAt: entry.updatedAt,
-        status: entry.status,
-        ...(entry.syncedAt ? { syncedAt: entry.syncedAt } : {}),
-        ...(entry.lastErrorMessage ? { lastErrorMessage: entry.lastErrorMessage } : {}),
-      })), items);
+      const cachedHistory = remoteHistory.current?.session === session ? remoteHistory.current.entries : [];
+      const mergedHistory = mergeSyncHistoryEntries(history, cachedHistory, items);
       setSnapshot((current) => ({ ...current, items, history: mergedHistory, pendingCount: pending, issueCount: issues, syncingCount: syncing, lastSuccessfulSync, storageAvailable: true }));
+
+      // Server history can be slow after reconnect. Local confirmation is
+      // already durable and the on-screen queue need not wait for that request.
+      if (session && navigator.onLine && !isAuthRequired() && historyRequest.current !== session) {
+        historyRequest.current = session;
+        void syncApi.history().then(({ entries }) => {
+          if (!isCurrent() || isAuthRequired()) return;
+          const updates = entries.map(({ syncedAt, lastErrorMessage, ...entry }) => ({
+            ...entry,
+            ...(syncedAt ? { syncedAt } : {}),
+            ...(lastErrorMessage ? { lastErrorMessage } : {}),
+          }));
+          remoteHistory.current = { session, entries: updates };
+          setSnapshot((current) => ({ ...current, history: mergeSyncHistoryEntries(current.history, updates, current.items) }));
+        }).catch(() => undefined).finally(() => {
+          if (historyRequest.current === session) historyRequest.current = null;
+        });
+      }
       return items;
     } catch {
       if (refreshRevision.current === revision && scopeRef.current === currentScope) {
@@ -158,7 +197,7 @@ export function OfflineSyncProvider({ children }: { children: ReactNode }) {
       }
       return [] as OutboxOperation[];
     }
-  }, [currentScope, isAuthenticated, user]);
+  }, [currentScope, isAuthenticated, queryClient, user]);
 
   const hydrateOfflineBootstrap = useCallback(async () => {
     if (!user?.farmId || !isAuthenticated) return false;

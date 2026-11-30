@@ -872,6 +872,7 @@ export interface SelectionReviewPopulation {
 export interface SelectionReviewHealthEvent {
   sourceEventId: number;
   eventDate: string;
+  occurredAt?: string | null;
   eventType: string;
   title: string;
   severity: string | null;
