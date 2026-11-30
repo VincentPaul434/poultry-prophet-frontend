@@ -290,6 +290,9 @@ test.describe("Record batch picker", () => {
     await expect(page).toHaveURL(/\/batches\/2\/data-entry\?from=dashboard#record-event/, { timeout: 15_000 });
     await expect(page.getByTestId("record-batch-picker")).not.toBeVisible();
     await expect(page.getByRole("heading", { name: "Record activity", level: 1 })).toBeVisible();
+    // An offline reload needs the recording document, even if route preparation is still running.
+    const documentURL = await page.evaluate(() => performance.getEntriesByType("navigation")[0].name);
+    expect(new URL(documentURL).pathname).toBe("/batches/2/data-entry");
     await expect(page.getByRole("heading", { name: "Record an event" })).toBeVisible();
     await expect(page.getByRole("button", { name: "Bird count change" })).toBeVisible();
     await expect(page.getByRole("button", { name: "Health concern" })).toBeVisible();
