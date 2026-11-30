@@ -1,4 +1,7 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
+
+import { getMessage } from "../lib/i18n";
+import { translateDisplayText } from "../lib/tagalog-text";
 
 const batches = [
   [1, "October load - Sweater Hatch", 150, 150, "Brooding"],
@@ -102,7 +105,7 @@ async function mockHandlerBackend(page: Page) {
     if (path === "/version") return route.fulfill({ json: { application: "poultry-prophet", version: "e2e", commitSha: "e2e", buildTime: "2026-10-24T00:00:00Z", environment: "test", compatibleFrontendVersion: "0.1.0-validation", offlineCapabilities: { protocolVersions: [2], commandReceipts: true, schemaReady: true, receiptEntityTypes: ["BATCH_EVENT", "DAILY_RECORD"] } } });
     if (path === "/health") return route.fulfill({ json: { status: "UP" } });
     if (path === "/invites/pending") return route.fulfill({ json: [] });
-    if (path === "/offline/bootstrap") return route.fulfill({ json: { userId: 2, farmId: 1, batches, dashboard: dashboardItems(), products: [], tasks: [], vaccinationPlans: {}, overviews: {}, events: {}, inputs: {} } });
+    if (path === "/offline/bootstrap") return route.fulfill({ json: { userId: 2, farmId: 1, role: "HANDLER", batches, dashboard: dashboardItems(), products: [], tasks: [], vaccinationPlans: {}, overviews: {}, events: {}, inputs: {} } });
     if (path === "/batches") return route.fulfill({ json: batches });
     if (path === "/batches/2") return route.fulfill({ json: batches[1] });
     if (path === "/batches/2/events") return route.fulfill({ json: sampleEvents });
@@ -124,6 +127,29 @@ async function openPicker(page: Page) {
   await page.goto("/dashboard");
   await page.getByRole("button", { name: /Record activity/i }).click();
   await expect(page.getByTestId("record-batch-picker")).toBeVisible();
+}
+
+async function expectCenteredLabel(button: Locator) {
+  await expect(button).toBeVisible();
+  const geometry = await button.evaluate((element) => {
+    const bounds = element.getBoundingClientRect();
+    const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
+    const lines: DOMRect[] = [];
+    while (walker.nextNode()) {
+      if (!walker.currentNode.textContent?.trim()) continue;
+      const range = document.createRange();
+      range.selectNodeContents(walker.currentNode);
+      lines.push(...Array.from(range.getClientRects()));
+    }
+    return {
+      height: bounds.height,
+      left: Math.min(...lines.map((line) => line.left)) - bounds.left,
+      right: bounds.right - Math.max(...lines.map((line) => line.right)),
+    };
+  });
+  expect(geometry.height).toBeGreaterThanOrEqual(44);
+  expect(Math.min(geometry.left, geometry.right)).toBeGreaterThanOrEqual(3);
+  expect(Math.abs(geometry.left - geometry.right)).toBeLessThanOrEqual(2);
 }
 
 async function signOutFromHandlerProfile(page: Page) {
@@ -179,10 +205,32 @@ test.describe("Record batch picker", () => {
   test("keeps offline recording scoped after refresh rejection until the same handler signs in", async ({ page }) => {
     await mockHandlerBackend(page);
     let syncCalls = 0;
+    const savedEvents: { id: number; operationId: string }[] = [];
     await page.route("**/api/backend/sync/v2/operations", async route => {
       syncCalls++;
-      const body = route.request().postDataJSON() as { operations: { operationId: string }[] };
-      await route.fulfill({ json: { results: body.operations.map(item => ({ operationId: item.operationId, status: "APPLIED" })) } });
+      const { operations } = route.request().postDataJSON() as {
+        operations: { operationId: string; payload: Record<string, unknown> }[];
+      };
+      const results = operations.map(({ operationId, payload }) => {
+        const id = savedEvents.length + 100;
+        savedEvents.push({ ...payload, id, operationId });
+        return { operationId, status: "APPLIED", serverId: id };
+      });
+      await route.fulfill({ json: { results } });
+    });
+    // Replay completes after the handler downloads the saved event in the batch snapshot.
+    await page.route("**/api/backend/offline/reconcile-snapshot", route => {
+      const scoped = route.request().postDataJSON().scoped === true;
+      return route.fulfill({ json: {
+        scopedBatchIds: scoped ? [2] : undefined,
+        workingSet: {
+          userId: 2, farmId: 1, role: "HANDLER", batches: scoped ? [batches[1]] : batches,
+          dashboard: scoped ? [dashboardItems()[1]] : dashboardItems(),
+          products: [], tasks: [], vaccinationPlans: { 2: [] }, inputs: { 2: [] },
+          overviews: { 2: { batch: batches[1], recentRecords: [] } }, events: { 2: [...savedEvents, ...sampleEvents] },
+        },
+        reviews: { 2: {} }, sessions: {},
+      } });
     });
     await openPicker(page);
     await page.getByRole("button", { name: /hatch-0001/ }).click();
@@ -314,6 +362,40 @@ test.describe("Record batch picker", () => {
     await expect(page.getByRole("dialog")).toBeVisible();
     await expect(page.getByRole("dialog").getByRole("heading", { name: "Population change" })).toBeVisible();
   });
+
+  for (const language of ["en", "taglish"] as const) {
+    test(`centers recording labels inside mobile controls in ${language}`, async ({ page }) => {
+      await mockHandlerBackend(page);
+      await openPicker(page);
+      await page.getByTestId("record-batch-picker").getByRole("button", { name: /hatch-0001/ }).click();
+      await expect(page).toHaveURL(/data-entry/);
+      if (language === "taglish") {
+        await page.evaluate(() => localStorage.setItem("pp_language", "taglish"));
+        await page.reload();
+      }
+      const action = (key: Parameters<typeof getMessage>[1]) =>
+        page.getByRole("button", { name: getMessage(language, key), exact: true });
+      await expect(action("record.product")).toBeVisible();
+      await page.evaluate(() => document.fonts.ready.then(() => true));
+      for (const key of ["record.populationChange", "record.sickness", "record.product", "record.behavior"] as const) {
+        await expectCenteredLabel(action(key));
+      }
+      for (const [key, text] of [
+        ["record.sickness", "Gasping / difficulty breathing"],
+        ["record.behavior", "Pecking each other's feathers"],
+      ] as const) {
+        await action(key).click();
+        const dialog = page.getByRole("dialog");
+        const choice = dialog.getByRole("button", { name: translateDisplayText(language, text), exact: true });
+        await expectCenteredLabel(choice);
+        await choice.click();
+        await expect(choice).toHaveAttribute("aria-pressed", "true");
+        await expectCenteredLabel(choice);
+        await page.keyboard.press("Escape");
+        await expect(dialog).toBeHidden();
+      }
+    });
+  }
 
   test("names recording fields and supports keyboard operation", async ({ page }) => {
     await mockHandlerBackend(page);

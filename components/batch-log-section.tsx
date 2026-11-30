@@ -225,14 +225,14 @@ function TagPill({ label, selected, onToggle }: { label: string; selected: boole
       onClick={onToggle}
       aria-pressed={selected}
       className={cn(
-        "flex min-h-11 items-center gap-1.5 rounded-full border px-3 py-2 text-sm font-medium transition-all active:scale-95 focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-ring/60",
+        "relative h-auto min-h-11 min-w-0 whitespace-normal rounded-2xl border px-5 py-2 text-center text-sm leading-snug font-medium transition-colors focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-ring/60",
         selected
           ? "border-primary bg-primary text-primary-foreground shadow-sm"
           : "border-border bg-background text-foreground hover:border-primary/50 hover:bg-muted"
       )}
     >
-      {selected && <CheckCircle2 className="size-3.5 shrink-0" />}
-      {label}
+      {selected && <CheckCircle2 aria-hidden="true" className="absolute start-1 size-3.5" />}
+      <span className="min-w-0 text-balance wrap-anywhere">{label}</span>
     </Button>
   );
 }
@@ -386,7 +386,7 @@ function MortalityForm({ batchId, population, onDone }: { batchId: string; popul
   return (
     <form onSubmit={submit} className="space-y-3">
       <NoAnimalsAlert population={population} allowPopulationRestore={canLogWithNoPopulation} />
-      <div className="grid grid-cols-2 gap-2.5">
+      <div className="grid gap-2.5 sm:grid-cols-2">
         <EventDateControl id={`${id}-date`} date={date} onChange={setDate} showOverride={showDateOverride} onShowOverrideChange={(open) => { setShowDateOverride(open); if (!open) setDate(todayIso()); }} />
         <div className="space-y-1.5"><Label htmlFor={`${id}-count`} className="text-sm font-semibold">{isCountCorrection ? displayText("Signed adjustment") : displayText("How many?")}</Label><Input id={`${id}-count`} type="number" min={isCountCorrection ? undefined : 1} max={!isCountCorrection && !addsPopulation ? population : undefined} step={1} required value={count} onChange={(e) => setCount(e.target.value)} placeholder={isCountCorrection ? "+2 or -1" : undefined} className="h-11 rounded-lg text-center text-base font-bold" /></div>
       </div>
@@ -560,8 +560,8 @@ function TreatmentForm({ batchId, population, onDone }: { batchId: string; popul
   return (
     <form onSubmit={submit} className="space-y-3">
       <NoAnimalsAlert population={population} />
-      <div className="space-y-1.5"><Label htmlFor={`${id}-stock`} className="text-sm font-semibold">{displayText("Product from farm stock")}</Label><NativeSelect id={`${id}-stock`} value={farmProductId ?? ""} onChange={(event) => { const selected = farmProducts?.find((item) => item.id === Number(event.target.value)); setSelectedPlanId(""); setFarmProductId(selected?.id ?? null); setProductName(selected?.brandName ?? ""); if (selected) setProductType(selected.productType); }}><option value="">{productsLoading ? "Loading products…" : productsError ? "Products unavailable" : "Choose a product"}</option>{farmProducts?.filter((item) => item.active).map((item) => <option key={item.id} value={item.id}>{item.brandName} · {item.stockOnHand} {item.stockUnit}{item.lowStock ? " · low stock" : ""}</option>)}</NativeSelect>{!productsLoading && !productsError && farmProducts?.length === 0 && <p className="text-sm text-muted-foreground">No products are available. Ask a manager to add one in Products.</p>}{productsError && <p role="alert" className="text-sm text-destructive">Could not load products. Connect and try again.</p>}</div>
-      {selectedProduct?.productType === "VACCINE" && <div className="space-y-1.5"><Label htmlFor={`${id}-scheduled-dose`}>{displayText("Scheduled vaccination")}</Label><NativeSelect id={`${id}-scheduled-dose`} value={selectedPlanId} onChange={(event) => { setSelectedPlanId(event.target.value); if (event.target.value) setPurpose("Vaccination"); }}><option value="">{displayText("Unscheduled use")}</option>{vaccinationPlan?.filter((item) => item.status === "SCHEDULED" && item.farmProductId === selectedProduct.id).map((item) => <option key={item.id} value={item.id}>Day {item.ageDay} · {item.dueDate}</option>)}</NativeSelect>{vaccinationPlanError && <p role="alert">{displayText("Could not load scheduled doses. Connect and try again before choosing a dose.")}</p>}</div>}
+      <div className="space-y-1.5"><Label htmlFor={`${id}-stock`} className="text-sm font-semibold">{displayText("Product from farm stock")}</Label><NativeSelect id={`${id}-stock`} className="w-full min-w-0" selectClassName="h-11 rounded-lg" value={farmProductId ?? ""} onChange={(event) => { const selected = farmProducts?.find((item) => item.id === Number(event.target.value)); setSelectedPlanId(""); setFarmProductId(selected?.id ?? null); setProductName(selected?.brandName ?? ""); if (selected) setProductType(selected.productType); }}><option value="">{productsLoading ? "Loading products…" : productsError ? "Products unavailable" : "Choose a product"}</option>{farmProducts?.filter((item) => item.active).map((item) => <option key={item.id} value={item.id}>{item.brandName} · {item.stockOnHand} {item.stockUnit}{item.lowStock ? " · low stock" : ""}</option>)}</NativeSelect>{!productsLoading && !productsError && farmProducts?.length === 0 && <p className="text-sm text-muted-foreground">No products are available. Ask a manager to add one in Products.</p>}{productsError && <p role="alert" className="text-sm text-destructive">Could not load products. Connect and try again.</p>}</div>
+      {selectedProduct?.productType === "VACCINE" && <div className="space-y-1.5"><Label htmlFor={`${id}-scheduled-dose`}>{displayText("Scheduled vaccination")}</Label><NativeSelect id={`${id}-scheduled-dose`} className="w-full min-w-0" selectClassName="h-11 rounded-lg" value={selectedPlanId} onChange={(event) => { setSelectedPlanId(event.target.value); if (event.target.value) setPurpose("Vaccination"); }}><option value="">{displayText("Unscheduled use")}</option>{vaccinationPlan?.filter((item) => item.status === "SCHEDULED" && item.farmProductId === selectedProduct.id).map((item) => <option key={item.id} value={item.id}>Day {item.ageDay} · {item.dueDate}</option>)}</NativeSelect>{vaccinationPlanError && <p role="alert">{displayText("Could not load scheduled doses. Connect and try again before choosing a dose.")}</p>}</div>}
       {selectedProduct && <DemoStockNotice demoStockHistory={selectedProduct.demoStockHistory} />}
       <StockConfirmationNotice products={[selectedProduct]} />
       <div className="space-y-1.5"><Label htmlFor={`${id}-quantity`} className="text-sm font-semibold">{displayText("Units used")} <span className="font-normal text-destructive">{displayText("required")}</span></Label><Input id={`${id}-quantity`} required type="number" min={selectedProduct?.allowFractionalQuantity === false ? "1" : "0.001"} step={selectedProduct?.allowFractionalQuantity === false ? "1" : "0.001"} value={quantity} onChange={(event) => setQuantity(event.target.value)} placeholder={selectedProduct?.stockUnit ?? ""} className="h-11 rounded-lg" />{selectedProduct && <p className="text-sm text-muted-foreground">{displayText(selectedProduct.stockIsCached || selectedProduct.hasPendingInventoryUse ? "Last confirmed:" : "Available:")} {selectedProduct.stockOnHand} {selectedProduct.stockUnit}{estimatedCost != null ? ` · Estimated batch cost ₱${estimatedCost.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : ""}</p>}</div>
@@ -764,7 +764,7 @@ export function BatchLogSection({
   return (
     <>
       {/* Four common recording choices. */}
-      <div className="grid grid-cols-2 gap-2">
+      <div className="grid auto-rows-fr grid-cols-2 gap-2">
         {ACTION_BUTTONS.map((btn) => (
           <Button variant="ghost"
             key={btn.type}
@@ -772,14 +772,14 @@ export function BatchLogSection({
             ref={(node) => { triggerRefs.current[btn.type] = node; }}
             onClick={() => setActiveDialog(btn.type)}
             className={cn(
-              "flex min-h-[4.5rem] items-center gap-2.5 rounded-2xl border px-3 py-3 text-left text-sm font-semibold transition-colors active:scale-[0.98] focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-ring/60",
+              "flex h-auto min-h-[4.5rem] min-w-0 flex-col items-center justify-center gap-1 whitespace-normal rounded-2xl border px-3 py-2 text-center text-sm font-semibold transition-colors sm:flex-row sm:gap-2.5 focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-ring/60",
               btn.cardCls
             )}
           >
             <span className="flex size-8 shrink-0 items-center justify-center rounded-xl bg-background/60" aria-hidden="true">
               <btn.icon className="size-[18px]" />
             </span>
-            <span className="leading-tight">{t(ACTION_LABEL_KEYS[btn.type])}</span>
+            <span className="min-w-0 text-balance leading-tight wrap-anywhere">{t(ACTION_LABEL_KEYS[btn.type])}</span>
           </Button>
         ))}
       </div>
