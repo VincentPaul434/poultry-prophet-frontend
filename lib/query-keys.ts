@@ -82,8 +82,9 @@ export const qk = {
       [...qk.batches.detail(batchId), "selection-sessions"] as const,
     ranging: (batchId: number | string, birdId: number | string) =>
       [...qk.batches.detail(batchId), "birds", String(birdId), "ranging"] as const,
+    eventsRoot: (batchId: number | string) => [...qk.batches.detail(batchId), "events"] as const,
     events: (batchId: number | string, limit?: number) =>
-      [...qk.batches.detail(batchId), "events", { limit }] as const,
+      [...qk.batches.eventsRoot(batchId), { limit }] as const,
     eventsPage: (batchId: number | string, params: Record<string, unknown>) =>
       [...qk.batches.detail(batchId), "events-page", params] as const,
     eventsReport: (batchId: number | string, params: Record<string, unknown>) =>

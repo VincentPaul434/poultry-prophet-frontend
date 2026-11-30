@@ -304,6 +304,61 @@ test.describe("Record batch picker", () => {
     await expect.poll(async () => (await queued()).length).toBe(0);
   });
 
+  test("replaces a pending behavior note while sync history and event reads are delayed", async ({ page, context }) => {
+    await mockHandlerBackend(page);
+    let releaseReads = () => {};
+    const delayedReads = new Promise<void>(resolve => { releaseReads = resolve; });
+    const synced: Record<string, unknown>[] = [];
+    await page.route("**/api/backend/sync/v2/history", async route => {
+      await delayedReads;
+      await route.fulfill({ json: { entries: [] } }).catch(() => {});
+    });
+    await page.route("**/api/backend/batches/2/events?*", async route => {
+      if (synced.length) await delayedReads;
+      await route.fulfill({ json: sampleEvents }).catch(() => {});
+    });
+    await page.route("**/api/backend/sync/v2/operations", async route => {
+      const { operations } = route.request().postDataJSON();
+      const results = operations.map(({ operationId, payload, occurredAt }: {
+        operationId: string; payload: Record<string, unknown>; occurredAt: string;
+      }) => {
+        synced.push({ ...payload, id: 101, batchId: 2, handlerId: 2, handlerName: "Fixture Handler", createdAt: occurredAt, occurredAt, operationId });
+        return { operationId, status: "APPLIED", serverId: 101 };
+      });
+      await route.fulfill({ json: { results } });
+    });
+    await page.route("**/api/backend/offline/reconcile-snapshot", route => route.fulfill({
+      json: {
+        workingSet: {
+          userId: 2, farmId: 1, role: "HANDLER", batches, dashboard: dashboardItems(), products: [], tasks: [],
+          vaccinationPlans: { 2: [] }, inputs: { 2: [] }, overviews: { 2: { batch: batches[1], recentRecords: [] } },
+          events: { 2: [...synced, ...sampleEvents] },
+        },
+        reviews: { 2: {} }, sessions: {},
+      },
+    }));
+    try {
+      await openPicker(page);
+      await page.getByTestId("record-batch-picker").getByRole("button", { name: /hatch-0001/ }).click();
+      await expect(page.getByRole("heading", { name: "Record an event" })).toBeVisible();
+      await context.setOffline(true);
+      await page.getByRole("button", { name: "Behavior observed" }).click();
+      const dialog = page.getByRole("dialog");
+      await dialog.getByRole("button", { name: "Less active than usual" }).click();
+      await dialog.getByRole("button", { name: "Watch" }).click();
+      await dialog.getByPlaceholder("What did you see?").fill("Queued behavior fixture");
+      await dialog.getByRole("button", { name: "Save behavior note" }).click();
+      const row = page.getByText("Queued behavior fixture", { exact: false }).locator("..");
+      await expect(row).toContainText("Pending sync");
+      await context.setOffline(false);
+      await expect.poll(() => synced.length, { timeout: 20_000 }).toBe(1);
+      await expect(row).toHaveCount(1);
+      await expect(row).not.toContainText("Pending sync");
+    } finally {
+      releaseReads();
+    }
+  });
+
   test("shows the themed picker and filters active batches", async ({ page }) => {
     await mockHandlerBackend(page);
     await openPicker(page);

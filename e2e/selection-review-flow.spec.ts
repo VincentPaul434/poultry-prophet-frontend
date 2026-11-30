@@ -1328,6 +1328,26 @@ test.describe("Selection review decision flow", () => {
   });
 });
 
+test("shows the latest same-day health notes first, including notes synced out of order", async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== "chromium", "Desktop report coverage.");
+  const payload = reportPayload();
+  payload.healthEvents = [
+    { sourceEventId: 3, title: "Morning note", occurredAt: "2026-01-10T01:00:00Z" },
+    { sourceEventId: 4, title: "Evening note", occurredAt: "2026-01-10T11:00:00Z" },
+    { sourceEventId: 5, title: "Afternoon note delivered late", occurredAt: "2026-01-10T06:00:00Z" },
+  ].map(event => ({
+    eventDate: "2026-01-10", eventType: "BEHAVIOR_OBSERVATION", details: null, affectedCount: 0,
+    severity: null, tags: null, recordedBy: 2, ...event,
+  }));
+  await mockReviewBackend(page, {
+    userId: 1, email: "manager@example.test", fullName: "Fixture Manager", role: "MANAGER", farmId: 1,
+  }, { payload, noReviews: true });
+  await page.goto("/batches/2/selection");
+  await page.getByRole("tab", { name: "Health & vaccination" }).click();
+  await expect(page.locator("#report-health").getByText(/^(Morning note|Evening note|Afternoon note delivered late)$/))
+    .toHaveText(["Evening note", "Afternoon note delivered late", "Morning note"]);
+});
+
 test("aligns manager report figures and keeps vaccination words intact on a laptop", async ({ page }, testInfo) => {
   test.skip(testInfo.project.name !== "chromium", "Desktop Chromium coverage.");
   await page.setViewportSize({ width: 1024, height: 720 });

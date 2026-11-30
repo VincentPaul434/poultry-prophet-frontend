@@ -396,7 +396,9 @@ function ReportContent({ section, payload, isManager, vaccinationPlan, vaccinati
 
 function HealthHistory({ events }: { events: SelectionReviewPayload["healthEvents"] }) {
   const { display: displayText } = useDisplayLocale();
-  const sorted = [...events].sort((a, b) => b.eventDate.localeCompare(a.eventDate));
+  // Legacy snapshots store same-day events in ascending receipt order.
+  const sorted = [...events].reverse().sort((a, b) => b.eventDate.localeCompare(a.eventDate)
+    || (Date.parse(b.occurredAt ?? "") || 0) - (Date.parse(a.occurredAt ?? "") || 0));
   const rows = (items: typeof sorted) => items.map((event) => {
     const tone = healthEventTone(event.eventType);
     return <div key={event.sourceEventId} className={cn("min-w-0 space-y-2 p-4", tone.row)}>
