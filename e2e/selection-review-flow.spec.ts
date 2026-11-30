@@ -1328,6 +1328,34 @@ test.describe("Selection review decision flow", () => {
   });
 });
 
+test("aligns manager report figures and keeps vaccination words intact on a laptop", async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== "chromium", "Desktop Chromium coverage.");
+  await page.setViewportSize({ width: 1024, height: 720 });
+  await mockReviewBackend(page, {
+    userId: 1, email: "manager@example.test", fullName: "Fixture Manager", role: "MANAGER", farmId: 1,
+  }, { noReviews: true, plan: [vaccine(1, "COMPLETED")] });
+  await page.goto("/batches/2/selection");
+  const summary = page.getByRole("region", { name: "Report summary" });
+  await expect(summary).toContainText("1 / 1");
+  await page.evaluate(() => document.fonts.ready.then(() => true));
+  const figures = await summary.locator(".tabular-nums").evaluateAll(items =>
+    items.map(item => item.getBoundingClientRect().top));
+  expect(figures).toHaveLength(4);
+  expect(Math.max(...figures) - Math.min(...figures)).toBeLessThanOrEqual(1);
+  await page.getByRole("tab", { name: "Health & vaccination" }).click();
+  const status = page.getByLabel("Vaccination status");
+  for (const word of ["Completed", "Complete"]) {
+    const label = status.getByText(word, { exact: true });
+    await expect(label).toBeVisible();
+    const lines = await label.evaluate(element => {
+      const range = document.createRange();
+      range.selectNodeContents(element);
+      return range.getClientRects().length;
+    });
+    expect(lines).toBe(1);
+  }
+});
+
 test("desktop groups health and cost evidence into separate sections", async ({ page }, testInfo) => {
   test.skip(testInfo.project.name !== "chromium", "Desktop Chromium coverage.");
   await page.setViewportSize({ width: 1440, height: 900 });

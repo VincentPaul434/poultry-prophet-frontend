@@ -175,7 +175,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               <PoultryProphetMark className="h-6 w-5" tone="light" />
             </div>
             <div className="min-w-0 flex-1">
-              <p className="truncate text-base font-semibold tracking-tight text-sidebar-foreground">
+              <p title={farmName} className="line-clamp-2 wrap-anywhere text-base leading-tight font-semibold tracking-tight text-sidebar-foreground">
                 {farmName}
               </p>
               <p className="mt-0.5 truncate text-xs font-medium text-sidebar-foreground/60">
@@ -226,7 +226,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           <DropdownMenu open={accountMenuOpen} onOpenChange={setAccountMenuOpen}>
             <DropdownMenuTrigger
               render={<Button type="button" variant="ghost" aria-label={displayText("Open account menu")} />}
-              className="flex min-h-12 w-full items-center gap-3 rounded-xl bg-sidebar-accent/70 px-3 py-2.5 text-left outline-hidden transition-colors hover:bg-sidebar-accent focus-visible:ring-2 focus-visible:ring-sidebar-ring"
+              className="flex h-auto min-h-12 w-full items-center gap-3 rounded-xl bg-sidebar-accent/70 px-3 py-2.5 text-left outline-hidden transition-colors hover:bg-sidebar-accent focus-visible:ring-2 focus-visible:ring-sidebar-ring"
             >
               <Avatar className="size-9 shrink-0 ring-1 ring-sidebar-primary/30">
                 <AvatarFallback className="bg-sidebar-primary/20 text-xs font-bold text-sidebar-primary">
@@ -234,10 +234,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 </AvatarFallback>
               </Avatar>
               <span className="min-w-0 flex-1">
-                <span className="block truncate text-sm font-semibold text-sidebar-foreground">
+                <span title={user?.fullName} className="line-clamp-2 whitespace-normal wrap-anywhere text-sm leading-tight font-semibold text-sidebar-foreground">
                   {user?.fullName}
                 </span>
-                <span className="block truncate text-xs text-sidebar-foreground/50">
+                <span title={user?.email} className="block truncate text-xs text-sidebar-foreground/50">
                   {user?.email}
                 </span>
               </span>
