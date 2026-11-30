@@ -148,12 +148,14 @@ export function useSelectionSessions(batchId: number | string, enabled = true) {
     queryFn: async () => {
       const numericBatchId = Number(batchId);
       try {
+        const startedAt = Date.now();
         const remote = await selectionSessionApi.list(batchId);
         if (user?.farmId) {
-          try { await saveSelectionSessionSnapshot(user.userId, user.farmId, numericBatchId, remote); } catch { /* Keep the online read if local storage is full. */ }
+          let current = remote;
+          try { if ((await saveSelectionSessionSnapshot(user.userId, user.farmId, numericBatchId, remote, startedAt)) === false) current = await getSelectionSessionSnapshot(user.userId, user.farmId, numericBatchId) ?? remote; } catch { /* Keep the online read if local storage is full. */ }
           try {
             const queued = await getQueuedSelectionSessions(numericBatchId, user.userId, user.farmId);
-            return applyQueuedOperations(remote, queued, numericBatchId, user.userId);
+            return applyQueuedOperations(current, queued, numericBatchId, user.userId);
           } catch { /* The server history remains available if local storage cannot be read. */ }
         }
         return remote;

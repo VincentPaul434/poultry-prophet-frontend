@@ -16,6 +16,7 @@ function worker(version = 'build-one', stores = new Map()) {
   const stalledPaths = new Set();
   let activeRequests = 0, maxActiveRequests = 0;
   let fetchDelay = 0;
+  let windowClients = [];
   const lifecycleCalls = { skipWaiting: 0, claim: 0 };
   const key = request => typeof request === 'string' || request instanceof URL ? new URL(request, origin).href : request.url;
   const caches = {
@@ -35,8 +36,15 @@ function worker(version = 'build-one', stores = new Map()) {
   };
   const self = {
     location: new URL(`${origin}/sw.js?version=${version}`),
+    registration: { active: { scriptURL: `${origin}/sw.js?version=${version}` }, waiting: null, installing: null },
     addEventListener(type, handler) { handlers[type] = handler; },
-    skipWaiting: async () => { lifecycleCalls.skipWaiting++; }, clients: { claim: async () => { lifecycleCalls.claim++; } },
+    skipWaiting: async () => { lifecycleCalls.skipWaiting++; }, clients: {
+      claim: async () => { lifecycleCalls.claim++; },
+      matchAll: async options => {
+        assert.equal(options.includeUncontrolled, true, 'uncontrolled old pages must be included');
+        return windowClients;
+      },
+    },
   };
   const fetch = async (request, options = {}) => {
     calls.push(key(request));
@@ -56,8 +64,12 @@ function worker(version = 'build-one', stores = new Map()) {
   };
   vm.runInNewContext(fs.readFileSync('public/sw.js', 'utf8'), { self, caches, fetch, URL, Response, Promise, AbortController, setTimeout, clearTimeout });
   return {
-    stores, calls, lifecycleCalls, failedPaths, stalledPaths, get maxActiveRequests() { return maxActiveRequests; }, set fetchDelay(value) { fetchDelay = value; }, set online(value) { online = value; }, set body(value) { body = value; }, set status(value) { status = value; },
+    stores, calls, lifecycleCalls, failedPaths, stalledPaths, registration: self.registration,
+    set windowClients(value) { windowClients = value; },
+    get maxActiveRequests() { return maxActiveRequests; }, set fetchDelay(value) { fetchDelay = value; }, set online(value) { online = value; }, set body(value) { body = value; }, set status(value) { status = value; },
     async lifecycle(type) { let pending; handlers[type]?.({ waitUntil(promise) { pending = promise; } }); await pending; },
+    hasHandler(type) { return typeof handlers[type] === 'function'; },
+    async message(data, source) { let pending; handlers.message?.({ data, source, waitUntil(promise) { pending = promise; } }); await pending; },
     async request(path, options = {}) {
       const request = { url: new URL(path, origin).href, method: 'GET', mode: 'cors', ...options };
       let pending;
@@ -67,7 +79,11 @@ function worker(version = 'build-one', stores = new Map()) {
   };
 }
 
-function registration(buildId, { environment = 'production', registrations = [], cacheApi = {}, controller = {}, notifications = [] } = {}) {
+test('worker registers a handler for closed-app background sync', () => {
+  assert.equal(worker().hasHandler('sync'), true);
+});
+
+function registration(buildId, { environment = 'production', registrations = [], cacheApi = {}, controller = {}, notifications = [], windowEvents = {} } = {}) {
   const calls = [];
   const navigationBuildId = require('next/dist/client/navigation-build-id');
   navigationBuildId.setNavigationBuildId(buildId);
@@ -76,7 +92,7 @@ function registration(buildId, { environment = 'production', registrations = [],
   cacheApi = { open: async () => ({ match: async () => new Response(JSON.stringify({ complete: true })) }), ...cacheApi };
   const context = {
     exports: {}, process: { env: { NODE_ENV: environment } },
-    window: { location: { origin }, caches: cacheApi }, caches: cacheApi,
+    window: { location: { origin }, caches: cacheApi, addEventListener: (type, callback) => { windowEvents[type] = callback; }, removeEventListener() {} }, caches: cacheApi,
     navigator: { serviceWorker: { controller, getRegistrations: async () => registrations, register: async (...args) => { calls.push(args); return registration; } } },
     console, URL,
     require(name) {
@@ -108,6 +124,22 @@ test('registration refuses an unknown deployment instead of sharing an unversion
   } finally {
     console.error = originalError;
   }
+});
+
+test('a current controlled page requests safe cache retirement on registration and focus', async () => {
+  const messages = [], windowEvents = {};
+  registration('current', { controller: { scriptURL: `${origin}/sw.js?version=current`, postMessage: message => messages.push(message) }, windowEvents });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(messages.map(message => ({ ...message })), [{ type: 'RETIRE_OLD_SHELL_CACHES', version: 'current' }]);
+  windowEvents.focus();
+  assert.equal(messages.length, 2);
+});
+
+test('a page never requests retirement from an older controlling worker', async () => {
+  const messages = [];
+  registration('current', { controller: { scriptURL: `${origin}/sw.js?version=previous`, postMessage: message => messages.push(message) } });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(messages.length, 0);
 });
 
 test('route data and mutable files fetch fresh content and fall back offline', async () => {
@@ -210,6 +242,65 @@ test('worker lifecycle never takes over an open page or deletes its deployment a
   assert.equal(sw.lifecycleCalls.claim, 0, 'do not take over documents rendered by another deployment');
   assert.equal(await oldCache.get(`${origin}/_next/static/chunks/old-abcdef123456.js`).text(), 'old required code');
   assert.deepEqual([...stores.keys()].sort(), ['other-app', 'poultry-prophet-shell-build-two', 'poultry-prophet-shell-old']);
+});
+
+test('a ready update retires older shell caches when no pages are open', async () => {
+  const stores = new Map([
+    ['poultry-prophet-shell-old-1', new Map()],
+    ['poultry-prophet-shell-old-2', new Map()],
+    ['poultry-prophet-shell-old-3', new Map()],
+    ['other-app', new Map()],
+  ]);
+  const sw = worker('current', stores);
+  await sw.lifecycle('install');
+  await sw.lifecycle('activate');
+  assert.deepEqual([...stores.keys()].sort(), ['other-app', 'poultry-prophet-shell-current', 'poultry-prophet-shell-old-3']);
+});
+
+test('an unknown open page defers cache retirement until only the current page remains', async () => {
+  const stores = new Map([
+    ['poultry-prophet-shell-old-1', new Map()],
+    ['poultry-prophet-shell-old-2', new Map()],
+    ['poultry-prophet-shell-old-3', new Map()],
+  ]);
+  const sw = worker('current', stores);
+  sw.windowClients = [{ id: 'old-page' }, { id: 'current-page' }];
+  await sw.lifecycle('install');
+  await sw.lifecycle('activate');
+  await sw.message({ type: 'RETIRE_OLD_SHELL_CACHES', version: 'current' }, { id: 'current-page' });
+  assert.equal(stores.has('poultry-prophet-shell-old-1'), true);
+  sw.windowClients = [{ id: 'current-page' }];
+  await sw.message({ type: 'RETIRE_OLD_SHELL_CACHES', version: 'old-1' }, { id: 'current-page' });
+  assert.equal(stores.has('poultry-prophet-shell-old-1'), true, 'a stale page cannot request retirement');
+  await sw.message({ type: 'RETIRE_OLD_SHELL_CACHES', version: 'current' }, { id: 'current-page' });
+  assert.deepEqual([...stores.keys()].sort(), ['poultry-prophet-shell-current', 'poultry-prophet-shell-old-3']);
+});
+
+test('an incompletely prepared update preserves all prior shell caches', async () => {
+  const stores = new Map([
+    ['poultry-prophet-shell-old-1', new Map()],
+    ['poultry-prophet-shell-old-2', new Map()],
+    ['poultry-prophet-shell-old-3', new Map()],
+  ]);
+  const sw = worker('current', stores);
+  sw.failedPaths.add('/tasks');
+  await sw.lifecycle('install');
+  await sw.lifecycle('activate');
+  assert.equal(stores.has('poultry-prophet-shell-old-1'), true);
+  assert.equal(stores.has('poultry-prophet-shell-old-2'), true);
+});
+
+test('cache retirement preserves a newer waiting worker and the latest previous version', async () => {
+  const stores = new Map([
+    ['poultry-prophet-shell-old-1', new Map()],
+    ['poultry-prophet-shell-old-2', new Map()],
+  ]);
+  const sw = worker('current', stores);
+  await sw.lifecycle('install');
+  stores.set('poultry-prophet-shell-next', new Map());
+  sw.registration.waiting = { scriptURL: `${origin}/sw.js?version=next` };
+  await sw.lifecycle('activate');
+  assert.deepEqual([...stores.keys()].sort(), ['poultry-prophet-shell-current', 'poultry-prophet-shell-next', 'poultry-prophet-shell-old-2']);
 });
 
 test('a new deployment cannot read an older deployment cache before activation', async () => {

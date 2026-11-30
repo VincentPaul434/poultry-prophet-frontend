@@ -236,6 +236,7 @@ async function mockReviewBackend(page: Page, profile: Profile, options: ReviewFi
     if (path === "/version") return route.fulfill({ json: { application: "poultry-prophet", version: "e2e", commitSha: "e2e", buildTime: "2026-01-15T00:00:00Z", environment: "test", compatibleFrontendVersion: "0.1.0-validation", offlineCapabilities: { protocolVersions: [2], commandReceipts: true, schemaReady: true, receiptEntityTypes: ["SELECTION_SESSION", "SELECTION_SESSION_UPDATE", "VACCINATION_SCHEDULE"] } } });
     if (path === "/health") return route.fulfill({ json: { status: "UP" } });
     if (path === "/offline/bootstrap") return route.fulfill({ json: { userId: profile.userId, farmId: 1, role: profile.role, batches: [batch], dashboard: [], products: [], tasks: [], vaccinationPlans: {}, overviews: {}, events: {}, inputs: {} } });
+    if (path === "/inputs/page") return route.fulfill({ json: { items: [], page: 0, size: 20, totalItems: 0, totalPages: 0, hasPrevious: false, hasNext: false } });
     if (path === "/batches") return route.fulfill({ json: [batch] });
     if (path === "/batches/2") {
       if (request.method() !== "GET") batchMutationRequests += 1;
@@ -535,6 +536,16 @@ test.describe("Selection review decision flow", () => {
     await expect(page.getByText("Earlier unlinked vaccination records remain unchanged and may have no stock cost.")).toBeVisible();
     await page.getByText("Review older untracked vaccine records").click();
     await expect(page.getByRole("group").filter({ hasText: "Review older untracked vaccine records" }).getByText("Old vaccine", { exact: true })).toBeVisible();
+    await page.getByRole("button", { name: "Change schedule" }).click();
+    await expect(page.getByRole("dialog").getByLabel("Vaccine name", { exact: true }).first()).toHaveValue("");
+  });
+
+  test("handlers can change an older unlinked vaccination schedule", async ({ page }) => {
+    await mockReviewBackend(page, { userId: 2, email: "handler@example.test", fullName: "Fixture Handler", role: "HANDLER", farmId: 1 }, { plan: [vaccine(1, "SCHEDULED")] });
+    await page.addInitScript(() => { Object.defineProperty(navigator.serviceWorker, "register", { value: async () => Object.assign(new EventTarget(), { active: null, installing: null, waiting: null }) }); });
+    await page.route("**/api/backend/batches/2/overview", route => route.fulfill({ json: { batch, latestIndicator: null, recentRecords: [], activeAlerts: [] } }));
+    await page.goto("/batches/2");
+    await expect(page.getByText("Some scheduled vaccines need a product link before they can be recorded.")).toBeVisible();
     await page.getByRole("button", { name: "Change schedule" }).click();
     await expect(page.getByRole("dialog").getByLabel("Vaccine name", { exact: true }).first()).toHaveValue("");
   });

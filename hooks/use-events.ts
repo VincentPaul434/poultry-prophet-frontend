@@ -74,9 +74,10 @@ export function useBatchEvents(batchId: number | string, limit = 30, enabled = t
     queryKey: qk.batches.events(batchId, limit),
     queryFn: async () => {
       try {
+        const startedAt = Date.now();
         const events = await batchEventApi.recent(batchId, limit);
         if (user?.farmId) {
-          try { await saveBatchEventSnapshot(user.userId, user.farmId, Number(batchId), events); } catch { /* Keep online reads available if local storage is full. */ }
+          try { if ((await saveBatchEventSnapshot(user.userId, user.farmId, Number(batchId), events, startedAt)) === false) return await getBatchEventSnapshot(user.userId, user.farmId, Number(batchId)) ?? events; } catch { /* Keep online reads available if local storage is full. */ }
         }
         return events;
       } catch (error) {

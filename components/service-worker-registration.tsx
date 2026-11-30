@@ -52,10 +52,17 @@ export function ServiceWorkerRegistration() {
       return;
     }
 
+    const requestCacheRetirement = () => {
+      const controller = navigator.serviceWorker.controller;
+      if (!controller?.scriptURL || new URL(controller.scriptURL).searchParams.get("version") !== version) return;
+      controller.postMessage({ type: "RETIRE_OLD_SHELL_CACHES", version });
+    };
+    window.addEventListener("focus", requestCacheRetirement);
     void navigator.serviceWorker.register(`/sw.js?version=${encodeURIComponent(version)}`, {
       scope: "/",
       updateViaCache: "none",
     }).then((registration) => {
+      requestCacheRetirement();
       const reportIncompletePreparation = async (worker: ServiceWorker | null) => {
         if (!worker || disposed || preparationReported || !window.caches) return;
         if (new URL(worker.scriptURL).searchParams.get("version") !== version) return;
@@ -102,7 +109,10 @@ export function ServiceWorkerRegistration() {
       watchInstall();
       registration.addEventListener("updatefound", watchInstall);
     }).catch(reportFailure);
-    return () => { disposed = true; };
+    return () => {
+      disposed = true;
+      window.removeEventListener("focus", requestCacheRetirement);
+    };
   }, [t]);
   return null;
 }

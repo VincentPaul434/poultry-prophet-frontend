@@ -29,9 +29,10 @@ export function useBatches({ enabled = true }: BatchListOptions = {}) {
     queryKey: qk.batches.lists(),
     queryFn: async () => {
       try {
+        const startedAt = Date.now();
         const batches = await batchApi.list();
         if (user?.farmId) {
-          try { await saveBatchSnapshots(user.userId, user.farmId, batches); } catch { /* Keep online reads available if local storage is full. */ }
+          try { if ((await saveBatchSnapshots(user.userId, user.farmId, batches, startedAt)) === false) return await getBatchSnapshots(user.userId, user.farmId); } catch { /* Keep online reads available if local storage is full. */ }
         }
         return batches;
       } catch (error) {
@@ -58,9 +59,10 @@ export function useBatch(batchId: number | string, enabled = true) {
     queryKey: qk.batches.detail(batchId),
     queryFn: async () => {
       try {
+        const startedAt = Date.now();
         const batch = await batchApi.get(batchId);
         if (user?.farmId) {
-          try { await saveBatchSnapshots(user.userId, user.farmId, [batch]); } catch { /* Keep online reads available if local storage is full. */ }
+          try { if ((await saveBatchSnapshots(user.userId, user.farmId, [batch], startedAt)) === false) return await getBatchSnapshot(user.userId, user.farmId, Number(batchId)) ?? batch; } catch { /* Keep online reads available if local storage is full. */ }
         }
         return batch;
       } catch (error) {
@@ -164,13 +166,15 @@ export function useBatchOverview(batchId: number | string, enabled = true) {
     queryKey: qk.batches.overview(batchId),
     queryFn: async () => {
       try {
+        const startedAt = Date.now();
         const overview = await batchApi.overview(batchId);
         if (user?.farmId) {
           try {
-            await Promise.all([
-              saveBatchSnapshots(user.userId, user.farmId, [overview.batch]),
-              saveBatchOverviewSnapshot(user.userId, user.farmId, overview),
+            const saved = await Promise.all([
+              saveBatchSnapshots(user.userId, user.farmId, [overview.batch], startedAt),
+              saveBatchOverviewSnapshot(user.userId, user.farmId, overview, startedAt),
             ]);
+            if (saved.some(value => value === false)) return await getBatchOverviewSnapshot(user.userId, user.farmId, Number(batchId)) ?? overview;
           } catch { /* Keep online reads available if local storage is full. */ }
         }
         return overview;
@@ -263,9 +267,10 @@ export function useDashboardBatches() {
     queryKey: qk.batches.dashboard(),
     queryFn: async () => {
       try {
+        const startedAt = Date.now();
         const items = await batchApi.dashboard();
         if (user?.farmId) {
-          try { await saveDashboardSnapshot(user.userId, user.farmId, items); } catch { /* Keep online reads available if local storage is full. */ }
+          try { if ((await saveDashboardSnapshot(user.userId, user.farmId, items, startedAt)) === false) return await getDashboardSnapshot(user.userId, user.farmId) ?? items; } catch { /* Keep online reads available if local storage is full. */ }
         }
         return items;
       } catch (error) {

@@ -144,6 +144,8 @@ export const syncApi = {
 
 export const offlineApi = {
   bootstrap: () => apiClient.get<import("./types").OfflineBootstrap>("/offline/bootstrap").then((r) => r.data),
+  reconcileSnapshot: (operations: { batchId: number; operationId: string; entityType: string; serverId: number | null }[], expectedSessionScope: string) =>
+    apiClient.post<{ workingSet: import("./types").OfflineBootstrap; reviews: Record<string, import("./types").SelectionReviewPayload>; sessions: Record<string, import("./types").SelectionSession[]>; deletedTaskIds?: number[] }>("/offline/reconcile-snapshot", { operations }, { _expectedSessionScope: expectedSessionScope } as SessionBoundRequestConfig).then(r => r.data),
 };
 
 export const versionApi = {
@@ -499,6 +501,7 @@ export const inventoryApi = {
   retryPending: (inputId: number) => apiClient.post<FarmInputLog>(`/inventory/pending-review/${inputId}/apply`).then((r) => r.data),
 };
 export const taskApi = {
+  offline: () => apiClient.get<HandlerTask[]>("/tasks/offline").then((r) => r.data),
   list: (filters: TaskPageFilters) => apiClient.get<PageResponse<HandlerTask>>("/tasks", { params: taskParams(filters) }).then((r) => r.data),
   // Compatibility read for one release while older deployments catch up with
   // the dedicated handler-queue endpoints. Both the old API (array) and the

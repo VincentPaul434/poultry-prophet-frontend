@@ -1,6 +1,6 @@
 "use client";
 
-import type { Batch, BatchDashboardItem, BatchEvent, BatchOverview, Farm, FarmProduct, OfflineBootstrap, SelectionSession, SelectionReviewPayload } from "./types";
+import type { Batch, BatchDashboardItem, BatchEvent, BatchOverview, Farm, FarmProduct, HandlerTask, OfflineBootstrap, SelectionSession, SelectionReviewPayload } from "./types";
 
 export class OfflineStorageError extends Error {
   constructor(message: string, readonly code: string) {
@@ -55,6 +55,7 @@ export interface StoredBatchSnapshot {
   farmId: number;
   batch: Batch;
   savedAt: string;
+  requestedAt?: number;
 }
 
 export interface StoredFarmProductSnapshot {
@@ -63,6 +64,7 @@ export interface StoredFarmProductSnapshot {
   farmId: number;
   products: FarmProduct[];
   savedAt: string;
+  requestedAt?: number;
 }
 
 export interface StoredDashboardSnapshot {
@@ -71,6 +73,7 @@ export interface StoredDashboardSnapshot {
   farmId: number;
   items: BatchDashboardItem[];
   savedAt: string;
+  requestedAt?: number;
 }
 
 export interface StoredBatchOverviewSnapshot {
@@ -80,6 +83,7 @@ export interface StoredBatchOverviewSnapshot {
   batchId: number;
   overview: BatchOverview;
   savedAt: string;
+  requestedAt?: number;
 }
 
 export interface StoredBatchEventSnapshot {
@@ -89,6 +93,7 @@ export interface StoredBatchEventSnapshot {
   batchId: number;
   events: BatchEvent[];
   savedAt: string;
+  requestedAt?: number;
 }
 
 export interface StoredSelectionSessionSnapshot {
@@ -98,6 +103,7 @@ export interface StoredSelectionSessionSnapshot {
   batchId: number;
   sessions: SelectionSession[];
   savedAt: string;
+  requestedAt?: number;
 }
 
 export interface StoredOfflineBootstrap {
@@ -106,6 +112,9 @@ export interface StoredOfflineBootstrap {
   farmId: number;
   data: OfflineBootstrap;
   savedAt: string;
+  /** Request start times for independent full and task working-set reads. */
+  bootstrapRequestedAt?: number;
+  tasksRequestedAt?: number;
 }
 
 const DB_NAME = "poultry-prophet-offline-v1";
@@ -542,17 +551,62 @@ export async function correctRejectedDeathObservation(operationId: string, userI
   emitChanged();
 }
 
-export async function saveOfflineBootstrap(userId: number, farmId: number, data: OfflineBootstrap) {
+async function snapshotWriteAllowed(tx: IDBTransaction, userId: number, farmId: number, requestStartedAt?: number) {
+  if (requestStartedAt === undefined) return true;
+  const fence = await requestResult(tx.objectStore(META_STORE).get(`snapshotFence:${userId}:${farmId}`)) as { value?: number } | undefined;
+  return typeof fence?.value !== "number" || fence.value < requestStartedAt;
+}
+
+/** Compare requests per cache key; old worker rows have only a save time. */
+function snapshotIsNewerOrEqual(row: { requestedAt?: number; savedAt?: string } | undefined, requestStartedAt?: number) {
+  if (!row || requestStartedAt === undefined) return false;
+  const lastRequest = Number.isFinite(row.requestedAt) ? row.requestedAt! : Date.parse(row.savedAt ?? "");
+  return Number.isFinite(lastRequest) && lastRequest >= requestStartedAt;
+}
+
+export async function saveOfflineBootstrap(userId: number, farmId: number, data: OfflineBootstrap, requestStartedAt?: number) {
   const db = await openDatabase();
-  const tx = db.transaction([FIELD_STORE], "readwrite");
+  const tx = db.transaction([FIELD_STORE, META_STORE], "readwrite");
+  if (!await snapshotWriteAllowed(tx, userId, farmId, requestStartedAt)) { await transactionDone(tx); return false; }
+  const current = await requestResult(tx.objectStore(FIELD_STORE).get(`${userId}:${farmId}`)) as StoredOfflineBootstrap | undefined;
+  const fullRequestedAt = current?.bootstrapRequestedAt ?? (current?.savedAt ? Date.parse(current.savedAt) : 0);
+  const tasksRequestedAt = current?.tasksRequestedAt ?? (current?.savedAt ? Date.parse(current.savedAt) : 0);
+  if (requestStartedAt !== undefined && fullRequestedAt >= requestStartedAt) { await transactionDone(tx); return false; }
+  // A newer task-only update must survive an older full response, without
+  // discarding the response's independently updated batches/products.
+  const preserveTasks = requestStartedAt !== undefined && current && tasksRequestedAt >= requestStartedAt;
+  const savedAt = new Date().toISOString();
+  const requestedAt = requestStartedAt ?? Date.now();
   tx.objectStore(FIELD_STORE).put({
     key: `${userId}:${farmId}`,
     userId,
     farmId,
-    data,
-    savedAt: new Date().toISOString(),
+    data: preserveTasks ? { ...data, tasks: current.data.tasks } : data,
+    savedAt,
+    bootstrapRequestedAt: requestedAt,
+    tasksRequestedAt: preserveTasks ? tasksRequestedAt : requestedAt,
   } satisfies StoredOfflineBootstrap);
   await transactionDone(tx);
+  return true;
+}
+
+/** Replace only the task working set; queued offline commands are stored separately. */
+export async function saveOfflineTaskSnapshot(userId: number, farmId: number, tasks: HandlerTask[], requestStartedAt: number) {
+  const db = await openDatabase();
+  const tx = db.transaction([FIELD_STORE, META_STORE], "readwrite");
+  const store = tx.objectStore(FIELD_STORE);
+  const current = await requestResult(store.get(`${userId}:${farmId}`)) as StoredOfflineBootstrap | undefined;
+  const lastTaskRequest = current?.tasksRequestedAt ?? (current?.savedAt ? Date.parse(current.savedAt) : 0);
+  if (!current || !await snapshotWriteAllowed(tx, userId, farmId, requestStartedAt)
+      || lastTaskRequest >= requestStartedAt) {
+    await transactionDone(tx);
+    return false;
+  }
+  const savedAt = new Date().toISOString();
+  store.put({ ...current, data: { ...current.data, tasks }, savedAt,
+    bootstrapRequestedAt: current.bootstrapRequestedAt ?? Date.parse(current.savedAt), tasksRequestedAt: requestStartedAt });
+  await transactionDone(tx);
+  return true;
 }
 
 export async function getOfflineBootstrap(userId: number, farmId: number) {
@@ -563,12 +617,88 @@ export async function getOfflineBootstrap(userId: number, farmId: number) {
   return result?.data ?? null;
 }
 
+/** Persist a freshly fetched working set and remove its claimed commands together. */
+export async function commitAcknowledgedOfflineSnapshot(
+  operations: OutboxOperation[], owner: string, data: OfflineBootstrap,
+  reviews: Record<string, SelectionReviewPayload>, sessions: Record<string, SelectionSession[]>,
+  requestStartedAt: number,
+) {
+  const first = operations[0];
+  if (!first || !owner || !Number.isFinite(requestStartedAt) || data?.userId !== first.userId || data?.farmId !== first.farmId
+    || !["MANAGER", "HANDLER"].includes(data.role) || operations.some(item => item.userId !== first.userId || item.farmId !== first.farmId)
+    || !Array.isArray(data.batches) || !Array.isArray(data.dashboard) || !Array.isArray(data.products) || !Array.isArray(data.tasks)
+    || !data.overviews || !data.events || !data.inputs || !data.vaccinationPlans) {
+    throw new OfflineStorageError("The refreshed working set is incomplete or belongs to another account.", "INVALID_SNAPSHOT");
+  }
+  const db = await openDatabase();
+  const tx = db.transaction([OUTBOX_STORE, META_STORE, FIELD_STORE, SNAPSHOT_STORE, PRODUCT_STORE, DASHBOARD_STORE, OVERVIEW_STORE, EVENT_STORE, SELECTION_SESSION_STORE], "readwrite");
+  const done = transactionDone(tx);
+  const outbox = tx.objectStore(OUTBOX_STORE);
+  const [claimed, batchRows, productRow, dashboardRow, overviewRows, eventRows, fieldRow, metaRows, sessionRows] = await Promise.all([
+    Promise.all(operations.map(item => requestResult(outbox.get(item.operationId)) as Promise<OutboxOperation | undefined>)),
+    requestResult(tx.objectStore(SNAPSHOT_STORE).getAll()) as Promise<StoredBatchSnapshot[]>,
+    requestResult(tx.objectStore(PRODUCT_STORE).get(`${first.userId}:${first.farmId}`)) as Promise<StoredFarmProductSnapshot | undefined>,
+    requestResult(tx.objectStore(DASHBOARD_STORE).get(`${first.userId}:${first.farmId}`)) as Promise<StoredDashboardSnapshot | undefined>,
+    requestResult(tx.objectStore(OVERVIEW_STORE).getAll()) as Promise<StoredBatchOverviewSnapshot[]>,
+    requestResult(tx.objectStore(EVENT_STORE).getAll()) as Promise<StoredBatchEventSnapshot[]>,
+    requestResult(tx.objectStore(FIELD_STORE).get(`${first.userId}:${first.farmId}`)) as Promise<StoredOfflineBootstrap | undefined>,
+    requestResult(tx.objectStore(META_STORE).getAll()) as Promise<Array<{ key: string; savedAt?: string }>>,
+    requestResult(tx.objectStore(SELECTION_SESSION_STORE).getAll()) as Promise<StoredSelectionSessionSnapshot[]>,
+  ]);
+  const changedAfterStart = (row: { savedAt?: string } | undefined) => !!row?.savedAt && Date.parse(row.savedAt) >= requestStartedAt;
+  const sameScope = (row: { userId: number; farmId: number }) => row.userId === first.userId && row.farmId === first.farmId;
+  const reviewPrefix = `review:${first.userId}:${first.farmId}:`;
+  if (claimed.some(item => !item || item.status !== "SYNCING" || item.leaseOwner !== owner)
+    || [...batchRows.filter(sameScope), ...overviewRows.filter(sameScope), ...eventRows.filter(sameScope), ...sessionRows.filter(sameScope),
+      ...metaRows.filter(row => row.key.startsWith(reviewPrefix)), productRow, dashboardRow, fieldRow].some(changedAfterStart)) {
+    await done;
+    return false;
+  }
+  const savedAt = new Date().toISOString();
+  const farmKey = `${first.userId}:${first.farmId}`;
+  const scope = { userId: first.userId, farmId: first.farmId, savedAt };
+  tx.objectStore(FIELD_STORE).put({ key: farmKey, ...scope, data });
+  tx.objectStore(PRODUCT_STORE).put({ key: farmKey, ...scope, products: data.products });
+  tx.objectStore(DASHBOARD_STORE).put({ key: farmKey, ...scope, items: data.dashboard });
+  for (const batch of data.batches) tx.objectStore(SNAPSHOT_STORE).put({ key: `${farmKey}:${batch.id}`, ...scope, batch });
+  for (const [batchId, overview] of Object.entries(data.overviews)) {
+    tx.objectStore(OVERVIEW_STORE).put({ key: `${farmKey}:${batchId}`, ...scope, batchId: Number(batchId), overview });
+  }
+  for (const [batchId, events] of Object.entries(data.events)) {
+    const old = eventRows.find(row => sameScope(row) && row.batchId === Number(batchId));
+    const merged = new Map((old?.events ?? []).map(event => [event.id, event]));
+    for (const event of events) merged.set(event.id, event);
+    const values = [...merged.values()].sort((a, b) => b.eventDate.localeCompare(a.eventDate) || b.createdAt.localeCompare(a.createdAt)).slice(0, 200);
+    tx.objectStore(EVENT_STORE).put({ key: `${farmKey}:${batchId}`, ...scope, batchId: Number(batchId), events: values });
+  }
+  // A changed batch can invalidate any previously cached custom-period report.
+  for (const row of metaRows) {
+    if (operations.some(item => item.batchId > 0 && row.key.startsWith(`${reviewPrefix}${item.batchId}:${data.role}:`))) tx.objectStore(META_STORE).delete(row.key);
+  }
+  for (const [batchId, payload] of Object.entries(reviews)) {
+    tx.objectStore(META_STORE).put({ key: `review:${farmKey}:${batchId}:${data.role}:[null,null,null]`, payload, savedAt });
+  }
+  for (const [batchId, values] of Object.entries(sessions)) {
+    tx.objectStore(SELECTION_SESSION_STORE).put({ key: `${farmKey}:${batchId}`, ...scope, batchId: Number(batchId), sessions: values });
+  }
+  for (const item of operations) outbox.delete(item.operationId);
+  tx.objectStore(META_STORE).put({ key: `lastSuccessfulSync:${farmKey}`, value: savedAt });
+  tx.objectStore(META_STORE).put({ key: `snapshotFence:${farmKey}`, value: Date.now() });
+  await done;
+  emitChanged();
+  return true;
+}
+
 export async function removeDeletedTaskSnapshot(userId: number, farmId: number, taskId: number) {
   const db = await openDatabase();
   const tx = db.transaction([FIELD_STORE], "readwrite");
   const store = tx.objectStore(FIELD_STORE);
   const snapshot = await requestResult(store.get(`${userId}:${farmId}`)) as StoredOfflineBootstrap | undefined;
-  if (snapshot) store.put({ ...snapshot, data: { ...snapshot.data, tasks: snapshot.data.tasks.filter((task) => task.id !== taskId) } });
+  if (snapshot) {
+    const savedAt = new Date().toISOString();
+    store.put({ ...snapshot, data: { ...snapshot.data, tasks: snapshot.data.tasks.filter((task) => task.id !== taskId) }, savedAt,
+      bootstrapRequestedAt: snapshot.bootstrapRequestedAt ?? Date.parse(snapshot.savedAt), tasksRequestedAt: Date.now() });
+  }
   await transactionDone(tx);
 }
 
@@ -590,15 +720,20 @@ export async function deleteOutboxOperation(operationId: string) {
   emitChanged();
 }
 
-export async function saveBatchSnapshots(userId: number, farmId: number, batches: Batch[]) {
+export async function saveBatchSnapshots(userId: number, farmId: number, batches: Batch[], requestStartedAt?: number) {
   const db = await openDatabase();
-  const tx = db.transaction([SNAPSHOT_STORE], "readwrite");
+  const tx = db.transaction([SNAPSHOT_STORE, META_STORE], "readwrite");
+  if (!await snapshotWriteAllowed(tx, userId, farmId, requestStartedAt)) { await transactionDone(tx); return false; }
   const store = tx.objectStore(SNAPSHOT_STORE);
+  const previous = await Promise.all(batches.map((batch) => requestResult(store.get(`${userId}:${farmId}:${batch.id}`)) as Promise<StoredBatchSnapshot | undefined>));
   const savedAt = new Date().toISOString();
-  for (const batch of batches) {
-    store.put({ key: `${userId}:${farmId}:${batch.id}`, userId, farmId, batch, savedAt } satisfies StoredBatchSnapshot);
+  let allAccepted = true;
+  for (const [index, batch] of batches.entries()) {
+    if (snapshotIsNewerOrEqual(previous[index], requestStartedAt)) { allAccepted = false; continue; }
+    store.put({ key: `${userId}:${farmId}:${batch.id}`, userId, farmId, batch, savedAt, requestedAt: requestStartedAt } satisfies StoredBatchSnapshot);
   }
   await transactionDone(tx);
+  return allAccepted;
 }
 
 export async function getBatchSnapshot(userId: number, farmId: number, batchId: number) {
@@ -617,11 +752,16 @@ export async function getBatchSnapshots(userId: number, farmId: number) {
   return all.filter((item) => item.userId === userId && item.farmId === farmId).map((item) => item.batch);
 }
 
-export async function saveFarmProductSnapshots(userId: number, farmId: number, products: FarmProduct[]) {
+export async function saveFarmProductSnapshots(userId: number, farmId: number, products: FarmProduct[], requestStartedAt?: number) {
   const db = await openDatabase();
-  const tx = db.transaction([PRODUCT_STORE], "readwrite");
-  tx.objectStore(PRODUCT_STORE).put({ key: `${userId}:${farmId}`, userId, farmId, products, savedAt: new Date().toISOString() } satisfies StoredFarmProductSnapshot);
+  const tx = db.transaction([PRODUCT_STORE, META_STORE], "readwrite");
+  if (!await snapshotWriteAllowed(tx, userId, farmId, requestStartedAt)) { await transactionDone(tx); return false; }
+  const store = tx.objectStore(PRODUCT_STORE);
+  const existing = await requestResult(store.get(`${userId}:${farmId}`)) as StoredFarmProductSnapshot | undefined;
+  if (snapshotIsNewerOrEqual(existing, requestStartedAt)) { await transactionDone(tx); return false; }
+  store.put({ key: `${userId}:${farmId}`, userId, farmId, products, savedAt: new Date().toISOString(), requestedAt: requestStartedAt } satisfies StoredFarmProductSnapshot);
   await transactionDone(tx);
+  return true;
 }
 
 export async function getFarmProductSnapshots(userId: number, farmId: number) {
@@ -632,17 +772,23 @@ export async function getFarmProductSnapshots(userId: number, farmId: number) {
   return result?.products ?? [];
 }
 
-export async function saveDashboardSnapshot(userId: number, farmId: number, items: BatchDashboardItem[]) {
+export async function saveDashboardSnapshot(userId: number, farmId: number, items: BatchDashboardItem[], requestStartedAt?: number) {
   const db = await openDatabase();
-  const tx = db.transaction([DASHBOARD_STORE], "readwrite");
-  tx.objectStore(DASHBOARD_STORE).put({
+  const tx = db.transaction([DASHBOARD_STORE, META_STORE], "readwrite");
+  if (!await snapshotWriteAllowed(tx, userId, farmId, requestStartedAt)) { await transactionDone(tx); return false; }
+  const store = tx.objectStore(DASHBOARD_STORE);
+  const existing = await requestResult(store.get(`${userId}:${farmId}`)) as StoredDashboardSnapshot | undefined;
+  if (snapshotIsNewerOrEqual(existing, requestStartedAt)) { await transactionDone(tx); return false; }
+  store.put({
     key: `${userId}:${farmId}`,
     userId,
     farmId,
     items,
     savedAt: new Date().toISOString(),
+    requestedAt: requestStartedAt,
   } satisfies StoredDashboardSnapshot);
   await transactionDone(tx);
+  return true;
 }
 
 export async function getDashboardSnapshot(userId: number, farmId: number) {
@@ -653,18 +799,24 @@ export async function getDashboardSnapshot(userId: number, farmId: number) {
   return result?.items ?? null;
 }
 
-export async function saveBatchOverviewSnapshot(userId: number, farmId: number, overview: BatchOverview) {
+export async function saveBatchOverviewSnapshot(userId: number, farmId: number, overview: BatchOverview, requestStartedAt?: number) {
   const db = await openDatabase();
-  const tx = db.transaction([OVERVIEW_STORE], "readwrite");
-  tx.objectStore(OVERVIEW_STORE).put({
+  const tx = db.transaction([OVERVIEW_STORE, META_STORE], "readwrite");
+  if (!await snapshotWriteAllowed(tx, userId, farmId, requestStartedAt)) { await transactionDone(tx); return false; }
+  const store = tx.objectStore(OVERVIEW_STORE);
+  const existing = await requestResult(store.get(`${userId}:${farmId}:${overview.batch.id}`)) as StoredBatchOverviewSnapshot | undefined;
+  if (snapshotIsNewerOrEqual(existing, requestStartedAt)) { await transactionDone(tx); return false; }
+  store.put({
     key: `${userId}:${farmId}:${overview.batch.id}`,
     userId,
     farmId,
     batchId: overview.batch.id,
     overview,
     savedAt: new Date().toISOString(),
+    requestedAt: requestStartedAt,
   } satisfies StoredBatchOverviewSnapshot);
   await transactionDone(tx);
+  return true;
 }
 
 export async function getBatchOverviewSnapshot(userId: number, farmId: number, batchId: number) {
@@ -681,11 +833,17 @@ function reviewSnapshotKey(userId: number, farmId: number, batchId: number,
 }
 
 export async function saveSelectionReviewSnapshot(userId: number, farmId: number, batchId: number,
-  payload: SelectionReviewPayload, params: { periodStart?: string; periodEnd?: string; asOfDate?: string } | undefined, role: string) {
+  payload: SelectionReviewPayload, params: { periodStart?: string; periodEnd?: string; asOfDate?: string } | undefined, role: string, requestStartedAt?: number) {
   const db = await openDatabase();
   const tx = db.transaction([META_STORE], "readwrite");
-  tx.objectStore(META_STORE).put({ key: reviewSnapshotKey(userId, farmId, batchId, params, role), payload });
+  if (!await snapshotWriteAllowed(tx, userId, farmId, requestStartedAt)) { await transactionDone(tx); return false; }
+  const store = tx.objectStore(META_STORE);
+  const key = reviewSnapshotKey(userId, farmId, batchId, params, role);
+  const existing = await requestResult(store.get(key)) as { requestedAt?: number; savedAt?: string } | undefined;
+  if (snapshotIsNewerOrEqual(existing, requestStartedAt)) { await transactionDone(tx); return false; }
+  store.put({ key, payload, savedAt: new Date().toISOString(), requestedAt: requestStartedAt });
   await transactionDone(tx);
+  return true;
 }
 
 export async function getSelectionReviewSnapshot(userId: number, farmId: number, batchId: number,
@@ -697,12 +855,14 @@ export async function getSelectionReviewSnapshot(userId: number, farmId: number,
   return result?.payload ?? null;
 }
 
-export async function saveBatchEventSnapshot(userId: number, farmId: number, batchId: number, events: BatchEvent[]) {
+export async function saveBatchEventSnapshot(userId: number, farmId: number, batchId: number, events: BatchEvent[], requestStartedAt?: number) {
   const db = await openDatabase();
-  const tx = db.transaction([EVENT_STORE], "readwrite");
+  const tx = db.transaction([EVENT_STORE, META_STORE], "readwrite");
+  if (!await snapshotWriteAllowed(tx, userId, farmId, requestStartedAt)) { await transactionDone(tx); return false; }
   const store = tx.objectStore(EVENT_STORE);
   const key = `${userId}:${farmId}:${batchId}`;
   const existing = await requestResult(store.get(key)) as StoredBatchEventSnapshot | undefined;
+  if (snapshotIsNewerOrEqual(existing, requestStartedAt)) { await transactionDone(tx); return false; }
   const merged = new Map<number, BatchEvent>();
   for (const event of [...(existing?.events ?? []), ...events]) merged.set(event.id, event);
   const combined = [...merged.values()]
@@ -715,8 +875,10 @@ export async function saveBatchEventSnapshot(userId: number, farmId: number, bat
     batchId,
     events: combined,
     savedAt: new Date().toISOString(),
+    requestedAt: requestStartedAt,
   } satisfies StoredBatchEventSnapshot);
   await transactionDone(tx);
+  return true;
 }
 
 export async function getBatchEventSnapshot(userId: number, farmId: number, batchId: number) {
@@ -727,18 +889,24 @@ export async function getBatchEventSnapshot(userId: number, farmId: number, batc
   return result?.events ?? null;
 }
 
-export async function saveSelectionSessionSnapshot(userId: number, farmId: number, batchId: number, sessions: SelectionSession[]) {
+export async function saveSelectionSessionSnapshot(userId: number, farmId: number, batchId: number, sessions: SelectionSession[], requestStartedAt?: number) {
   const db = await openDatabase();
-  const tx = db.transaction([SELECTION_SESSION_STORE], "readwrite");
-  tx.objectStore(SELECTION_SESSION_STORE).put({
+  const tx = db.transaction([SELECTION_SESSION_STORE, META_STORE], "readwrite");
+  if (!await snapshotWriteAllowed(tx, userId, farmId, requestStartedAt)) { await transactionDone(tx); return false; }
+  const store = tx.objectStore(SELECTION_SESSION_STORE);
+  const existing = await requestResult(store.get(`${userId}:${farmId}:${batchId}`)) as StoredSelectionSessionSnapshot | undefined;
+  if (snapshotIsNewerOrEqual(existing, requestStartedAt)) { await transactionDone(tx); return false; }
+  store.put({
     key: `${userId}:${farmId}:${batchId}`,
     userId,
     farmId,
     batchId,
     sessions,
     savedAt: new Date().toISOString(),
+    requestedAt: requestStartedAt,
   } satisfies StoredSelectionSessionSnapshot);
   await transactionDone(tx);
+  return true;
 }
 
 export async function getSelectionSessionSnapshot(userId: number, farmId: number, batchId: number) {
@@ -856,6 +1024,28 @@ export async function setLastSuccessfulSync(userId: number, farmId: number, valu
   const tx = db.transaction([META_STORE], "readwrite");
   tx.objectStore(META_STORE).put({ key: `lastSuccessfulSync:${userId}:${farmId}`, value });
   await transactionDone(tx);
+}
+
+/** The marker contains no credentials. Callers must hold the shared auth lock. */
+export type BackgroundSession = { sessionId: string; userId: number; farmId: number };
+export async function setBackgroundSession(value: BackgroundSession | null) {
+  if (value && (!value.sessionId || !Number.isSafeInteger(value.userId) || value.userId <= 0 || !Number.isSafeInteger(value.farmId) || value.farmId <= 0)) {
+    throw new Error("Invalid background session scope.");
+  }
+  const db = await openDatabase();
+  const tx = db.transaction([META_STORE], "readwrite");
+  const store = tx.objectStore(META_STORE);
+  if (value) store.put({ key: "backgroundSession", value });
+  else store.delete("backgroundSession");
+  await transactionDone(tx);
+}
+
+export async function getBackgroundSession(): Promise<BackgroundSession | null> {
+  const db = await openDatabase();
+  const tx = db.transaction([META_STORE], "readonly");
+  const result = await requestResult(tx.objectStore(META_STORE).get("backgroundSession")) as { value?: BackgroundSession } | undefined;
+  await transactionDone(tx);
+  return result?.value ?? null;
 }
 
 export async function getLastSuccessfulSync(userId: number, farmId: number) {

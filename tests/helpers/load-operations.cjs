@@ -4,14 +4,15 @@ const path = require('node:path');
 const vm = require('node:vm');
 const ts = require('typescript');
 class ApiError extends Error { constructor(message, status) { super(message); this.status = status; } }
-function loadOperations({ online = false, createInput = async () => ({ id: 10 }), enqueue, vaccinationApi = {}, batchApi = {}, taskApi = {}, financeApi = {}, inventoryApi = {}, managerApi = {}, queryClient = {}, queryKeys = {}, managerIntents = {}, auth = {}, offlineDb = {} } = {}) {
+function loadOperations({ online = false, createInput = async () => ({ id: 10 }), pageInput, enqueue, vaccinationApi = {}, batchApi = {}, taskApi = {}, financeApi = {}, inventoryApi = {}, managerApi = {}, queryClient = {}, queryKeys = {}, managerIntents = {}, auth = {}, offlineDb = {}, offlineHistory = {}, offlineSnapshot = { items: [] } } = {}) {
   const queued = [];
   const exports = {};
   const mocks = {
     '@tanstack/react-query': { useMutation: x => x, useQuery: x => x, useQueryClient: () => queryClient },
-    '@/lib/api': { inputApi: { create: createInput }, vaccinationApi, batchApi, taskApi, financeApi, inventoryApi, managerApi },
+    '@/lib/api': { inputApi: { create: createInput, page: pageInput }, vaccinationApi, batchApi, taskApi, financeApi, inventoryApi, managerApi },
     '@/lib/api-client': { ApiError, shouldUseOfflineSnapshot: error => error instanceof ApiError && (error.status === 0 || error.status >= 500) },
-    '@/lib/offline-sync-provider': { useOfflineSync: () => ({ enqueue: async x => { if (enqueue) await enqueue(x); queued.push(structuredClone(x)); return {operationId:x.payload.operationId}; } }) },
+    '@/lib/offline-sync-provider': { useOfflineSync: () => ({ snapshot: offlineSnapshot, enqueue: async x => { if (enqueue) await enqueue(x); queued.push(structuredClone(x)); return {operationId:x.payload.operationId}; } }) },
+    '@/lib/offline-product-history': offlineHistory,
     '@/lib/offline-db': offlineDb, '@/lib/auth-context': { useAuth: () => ({ user: auth.user ?? { userId: 1, farmId: 2, role: 'MANAGER' } }) }, '@/lib/query-keys': queryKeys,
     '@/lib/auth-storage': { getSessionScope: () => auth.getSessionScope ? auth.getSessionScope() : 'fixture-session', getStoredUser: () => auth.getStoredUser ? auth.getStoredUser() : (auth.user ?? { userId: 1, farmId: 2, role: 'MANAGER' }) },
     '@/lib/uuid': { newSecureUuid: () => require('node:crypto').randomUUID() },

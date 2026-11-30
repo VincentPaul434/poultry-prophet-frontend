@@ -10,6 +10,7 @@ import { useAuth } from "@/lib/auth-context";
 import { getSessionScope, getStoredUser } from "@/lib/auth-storage";
 import { financeIntentTarget, prepareManagerIntent, readManagerIntent, resolveManagerIntent, type ManagerIntent, type ManagerIntentKind } from "@/lib/manager-intents";
 import { newSecureUuid } from "@/lib/uuid";
+import { offlineProductPage, projectProductHistory } from "@/lib/offline-product-history";
 import { qk } from "@/lib/query-keys";
 import type { AssignVaccinationProgramRequest, CancelTaskRequest, CompleteIncubationRequest, CreateBatchFromIncubationRequest, CreateFarmInputRequest, CreateFarmProductRequest, CreateFinancialTransactionRequest, CreateIncubationCycleRequest, CreateSexCompositionRequest, CreateTaskRequest, CreateVaccinationProgramRequest, FarmInputPageFilters, FinancePageFilters, HandlerTask, HandlerTaskQueueBucket, HandlerTaskQueueSummary, IncubationView, InventoryAdjustmentRequest, PageResponse, RecordVaccinationRequest, ReplaceVaccinationPlanRequest, SexComposition, StockInRequest, TaskPageFilters, TaskSummaryResponse, UpdateTaskStatusRequest } from "@/lib/types";
 
@@ -100,7 +101,33 @@ export function useFarmInputs(batchId?: number, cycleId?: number, enabled = true
     enabled,
   });
 }
-export function useFarmInputPage(filters: FarmInputPageFilters, enabled = true) { return useQuery({ queryKey: qk.farmInputPage(filters as unknown as Record<string, unknown>), queryFn: () => inputApi.page(filters), enabled, placeholderData: (previous) => previous }); }
+export function useFarmInputPage(filters: FarmInputPageFilters, enabled = true) {
+  const { user } = useAuth();
+  const { snapshot } = useOfflineSync();
+  const scope = user?.farmId ? { userId: user.userId, farmId: user.farmId, role: user.role } : null;
+  const query = useQuery({
+    networkMode: "always",
+    queryKey: [...qk.farmInputPage(filters as unknown as Record<string, unknown>), scope],
+    enabled: enabled && scope != null,
+    queryFn: async () => {
+      if (!scope) throw new Error("Sign in before viewing product history.");
+      const session = getSessionScope();
+      try {
+        const page = await inputApi.page(filters);
+        if (getSessionScope() !== session) throw new Error("Your session changed. Refresh product history.");
+        return { ...page, historySource: "live" as const };
+      } catch (error) {
+        if (!shouldUseOfflineSnapshot(error) || getSessionScope() !== session) throw error;
+        let bootstrap = null;
+        try { bootstrap = await getOfflineBootstrap(scope.userId, scope.farmId); } catch { /* Show only device-saved pending records if the snapshot cannot be read. */ }
+        if (getSessionScope() !== session) throw new Error("Your session changed. Refresh product history.");
+        return offlineProductPage(bootstrap, scope, filters);
+      }
+    },
+  });
+  const visible = query.isError && !shouldUseOfflineSnapshot(query.error) ? undefined : query.data;
+  return { ...query, data: scope && visible ? projectProductHistory(visible, snapshot.items, scope, filters) : undefined };
+}
 export function useCreateFarmInput() {
   const qc = useQueryClient();
   const { enqueue } = useOfflineSync();
@@ -159,9 +186,10 @@ export function useFarmProducts(includeInactive = false, enabled = true) {
   return useQuery({
     networkMode: "always", queryKey: qk.inventoryProducts(includeInactive), queryFn: async () => {
     try {
+      const startedAt = Date.now();
       const products = await inventoryApi.products(includeInactive);
       if (user?.farmId) {
-        try { await saveFarmProductSnapshots(user.userId, user.farmId, products); } catch { /* Keep online reads available if local storage is full. */ }
+        try { if ((await saveFarmProductSnapshots(user.userId, user.farmId, products, startedAt)) === false) return withStockStatus(await getFarmProductSnapshots(user.userId, user.farmId), true); } catch { /* Keep online reads available if local storage is full. */ }
       }
       return withStockStatus(products, false);
     } catch (error) {

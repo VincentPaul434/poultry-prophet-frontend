@@ -3,6 +3,24 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import ts from "typescript";
 
+test("background session fencing preserves queued records and is shared across pages", async ({ context }) => {
+  await context.route("http://offline.test/**", (route) => route.fulfill({ contentType: "text/html", body: "<html></html>" }));
+  const first = await context.newPage();
+  const second = await context.newPage();
+  await Promise.all([loadDatabase(first), loadDatabase(second)]);
+  await first.evaluate(async () => {
+    const db = (window as unknown as { offlineDb: { putOutboxOperation: (value: object) => Promise<void>; setBackgroundSession: (value: object | null) => Promise<void> } }).offlineDb;
+    await db.putOutboxOperation({ operationId: "fence-test", schemaVersion: 1, entityType: "BATCH_EVENT", userId: 7, farmId: 12, batchId: 4, payload: {}, occurredAt: "2026-11-01", queuedAt: "2026-11-01" });
+    await db.setBackgroundSession({ sessionId: "session-one", userId: 7, farmId: 12 });
+  });
+  const active = await second.evaluate(() => (window as unknown as { offlineDb: { getBackgroundSession: () => Promise<unknown> } }).offlineDb.getBackgroundSession());
+  expect(active).toEqual({ sessionId: "session-one", userId: 7, farmId: 12 });
+  await first.evaluate(() => (window as unknown as { offlineDb: { setBackgroundSession: (value: null) => Promise<void> } }).offlineDb.setBackgroundSession(null));
+  const result = await second.evaluate(async () => { const db = (window as unknown as { offlineDb: { getBackgroundSession: () => Promise<unknown>; listOutbox: (user: number, farm: number) => Promise<{ operationId: string }[]> } }).offlineDb; return { scope: await db.getBackgroundSession(), entries: await db.listOutbox(7, 12) }; });
+  expect(result.scope).toBeNull();
+  expect(result.entries.map((entry: { operationId: string }) => entry.operationId)).toEqual(["fence-test"]);
+});
+
 test("farm profile survives reopening and stays scoped to the signed-in user and farm", async ({ context }) => {
   await context.route("http://offline.test/**", (route) => route.fulfill({ contentType: "text/html", body: "<html></html>" }));
   const page = await context.newPage();
@@ -40,6 +58,96 @@ test("removing a task snapshot preserves queued work and other accounts", async 
   expect(result.own).toEqual([{ id: 8 }]);
   expect(result.other).toEqual([{ id: 7 }]);
   expect(result.pending.map((entry) => entry.operationId)).toEqual(["pending-task"]);
+});
+
+test("concurrent task refresh preserves its task changes without discarding fresh farm data", async ({ context }) => {
+  await context.route("http://offline.test/**", route => route.fulfill({ contentType: "text/html", body: "<html></html>" }));
+  const page = await context.newPage();
+  await loadDatabase(page);
+  const result = await page.evaluate(async () => {
+    const db = (window as unknown as { offlineDb: {
+      saveOfflineBootstrap: (u:number, f:number, data:object, started?:number) => Promise<boolean>;
+      saveOfflineTaskSnapshot: (u:number, f:number, tasks:object[], started:number) => Promise<boolean>;
+      getOfflineBootstrap: (u:number, f:number) => Promise<{ batches: {name:string}[]; tasks:{id:number}[] }>;
+      putOutboxOperation: (operation:object) => Promise<void>;
+      listOutbox: (u:number, f:number) => Promise<{operationId:string}[]>;
+    } }).offlineDb;
+    const pause = () => new Promise(resolve => setTimeout(resolve, 10));
+    const original = { batches:[{name:"old"}], tasks:[{id:7}] };
+    await db.saveOfflineBootstrap(1,2,original);
+    await db.saveOfflineBootstrap(3,2,original);
+    await db.putOutboxOperation({ operationId:"pending-test", schemaVersion:1, entityType:"TASK_STATUS", userId:1, farmId:2, batchId:4, payload:{taskId:7}, occurredAt:"2026-11-01", queuedAt:"2026-11-01" });
+    await pause(); const fullStarted = Date.now(); await pause();
+    const taskSaved = await db.saveOfflineTaskSnapshot(1,2,[],Date.now()); await pause();
+    const fullSaved = await db.saveOfflineBootstrap(1,2,{batches:[{name:"fresh"}],tasks:[{id:7}]},fullStarted);
+    return {taskSaved,fullSaved,own:await db.getOfflineBootstrap(1,2),other:await db.getOfflineBootstrap(3,2),pending:await db.listOutbox(1,2)};
+  });
+  expect(result.taskSaved).toBe(true);
+  expect(result.fullSaved).toBe(true);
+  expect(result.own).toEqual({batches:[{name:"fresh"}],tasks:[]});
+  expect(result.other).toEqual({batches:[{name:"old"}],tasks:[{id:7}]});
+  expect(result.pending.map(x=>x.operationId)).toEqual(["pending-test"]);
+});
+
+test("older full and task refreshes cannot overwrite a newer full snapshot", async ({ context }) => {
+  await context.route("http://offline.test/**", route => route.fulfill({ contentType:"text/html",body:"<html></html>" }));
+  const page=await context.newPage(); await loadDatabase(page);
+  const result=await page.evaluate(async()=>{
+    const db=(window as unknown as {offlineDb:{saveOfflineBootstrap:(u:number,f:number,d:object,s?:number)=>Promise<boolean>;saveOfflineTaskSnapshot:(u:number,f:number,t:object[],s:number)=>Promise<boolean>;getOfflineBootstrap:(u:number,f:number)=>Promise<unknown>}}).offlineDb;
+    const pause=()=>new Promise(resolve=>setTimeout(resolve,10));
+    await db.saveOfflineBootstrap(1,2,{batches:[{name:"old"}],tasks:[{id:7}]}); await pause(); const started=Date.now(); await pause();
+    await db.saveOfflineBootstrap(1,2,{batches:[{name:"new"}],tasks:[]}); await pause();
+    return {fullSaved:await db.saveOfflineBootstrap(1,2,{batches:[{name:"stale"}],tasks:[{id:7}]},started),taskSaved:await db.saveOfflineTaskSnapshot(1,2,[{id:7}],started),own:await db.getOfflineBootstrap(1,2)};
+  });
+  expect(result).toEqual({fullSaved:false,taskSaved:false,own:{batches:[{name:"new"}],tasks:[]}});
+});
+
+test("a newer task request can finish after an older full request without reviving deleted tasks", async ({ context }) => {
+  await context.route("http://offline.test/**", route => route.fulfill({ contentType:"text/html",body:"<html></html>" }));
+  const page=await context.newPage(); await loadDatabase(page);
+  const result=await page.evaluate(async()=>{
+    const db=(window as unknown as {offlineDb:{saveOfflineBootstrap:(u:number,f:number,d:object,s?:number)=>Promise<boolean>;saveOfflineTaskSnapshot:(u:number,f:number,t:object[],s:number)=>Promise<boolean>;getOfflineBootstrap:(u:number,f:number)=>Promise<unknown>}}).offlineDb;
+    const pause=()=>new Promise(resolve=>setTimeout(resolve,10));
+    await db.saveOfflineBootstrap(1,2,{batches:[{name:"old"}],tasks:[{id:7}]}); await pause();
+    const fullStarted=Date.now(); await pause(); const taskStarted=Date.now(); await pause();
+    const fullSaved=await db.saveOfflineBootstrap(1,2,{batches:[{name:"fresh"}],tasks:[{id:7}]},fullStarted); await pause();
+    const taskSaved=await db.saveOfflineTaskSnapshot(1,2,[],taskStarted);
+    return {fullSaved,taskSaved,own:await db.getOfflineBootstrap(1,2)};
+  });
+  expect(result).toEqual({fullSaved:true,taskSaved:true,own:{batches:[{name:"fresh"}],tasks:[]}});
+});
+
+test("same-millisecond task and full requests never replace the first task result", async ({ context }) => {
+  await context.route("http://offline.test/**", route => route.fulfill({contentType:"text/html",body:"<html></html>"}));
+  const page=await context.newPage(); await loadDatabase(page);
+  const result=await page.evaluate(async()=>{
+    const db=(window as unknown as {offlineDb:{saveOfflineBootstrap:(u:number,f:number,d:object,s?:number)=>Promise<boolean>;saveOfflineTaskSnapshot:(u:number,f:number,t:object[],s:number)=>Promise<boolean>;getOfflineBootstrap:(u:number,f:number)=>Promise<unknown>}}).offlineDb;
+    const pause=()=>new Promise(resolve=>setTimeout(resolve,10));
+    await db.saveOfflineBootstrap(1,2,{batches:[{name:"old"}],tasks:[{id:7}]}); await pause(); const t=Date.now(); await pause();
+    const taskFirst=await db.saveOfflineTaskSnapshot(1,2,[],t);
+    const fullSecond=await db.saveOfflineBootstrap(1,2,{batches:[{name:"fresh"}],tasks:[{id:7}]},t);
+    const own=await db.getOfflineBootstrap(1,2);
+    await db.saveOfflineBootstrap(3,2,{batches:[{name:"old"}],tasks:[{id:7}]}); await pause(); const t2=Date.now(); await pause();
+    const fullFirst=await db.saveOfflineBootstrap(3,2,{batches:[{name:"fresh"}],tasks:[]},t2);
+    const taskSecond=await db.saveOfflineTaskSnapshot(3,2,[{id:7}],t2);
+    return {taskFirst,fullSecond,own,fullFirst,taskSecond,other:await db.getOfflineBootstrap(3,2)};
+  });
+  expect(result).toEqual({taskFirst:true,fullSecond:true,own:{batches:[{name:"fresh"}],tasks:[]},fullFirst:true,taskSecond:false,other:{batches:[{name:"fresh"}],tasks:[]}});
+});
+
+test("a manager task deletion fences older in-flight task and full reads", async ({ context }) => {
+  await context.route("http://offline.test/**", route => route.fulfill({contentType:"text/html",body:"<html></html>"}));
+  const page=await context.newPage(); await loadDatabase(page);
+  const result=await page.evaluate(async()=>{
+    const db=(window as unknown as {offlineDb:{saveOfflineBootstrap:(u:number,f:number,d:object,s?:number)=>Promise<boolean>;saveOfflineTaskSnapshot:(u:number,f:number,t:object[],s:number)=>Promise<boolean>;removeDeletedTaskSnapshot:(u:number,f:number,id:number)=>Promise<void>;getOfflineBootstrap:(u:number,f:number)=>Promise<unknown>}}).offlineDb;
+    const pause=()=>new Promise(resolve=>setTimeout(resolve,10));
+    await db.saveOfflineBootstrap(1,2,{batches:[{name:"old"}],tasks:[{id:7}]}); await pause(); const started=Date.now(); await pause();
+    await db.removeDeletedTaskSnapshot(1,2,7); await pause();
+    const taskSaved=await db.saveOfflineTaskSnapshot(1,2,[{id:7}],started);
+    const fullSaved=await db.saveOfflineBootstrap(1,2,{batches:[{name:"fresh"}],tasks:[{id:7}]},started);
+    return {taskSaved,fullSaved,own:await db.getOfflineBootstrap(1,2)};
+  });
+  expect(result).toEqual({taskSaved:false,fullSaved:true,own:{batches:[{name:"fresh"}],tasks:[]}});
 });
 
 test("a rejected removed-task completion can retain its note and unblock later records only after review", async ({ context }) => {

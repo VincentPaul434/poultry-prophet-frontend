@@ -18,7 +18,9 @@ import { flushSync } from "react-dom";
 import { useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "next/navigation";
 import { accountApi, authApi, inviteApi } from "./api";
-import { ApiError, logoutIfCurrent, refreshAccessToken, withAuthLock } from "./api-client";
+import { ApiError, logoutWithBackgroundFence, refreshAccessToken, withAuthLock } from "./api-client";
+import { setBackgroundSession } from "./offline-db";
+import { toast } from "sonner";
 import {
   AUTH_SESSION_KEY,
   AUTH_STATE_EVENT,
@@ -104,6 +106,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     await queryClient.cancelQueries();
     const run = () => withAuthLock(async () => {
       if (getAuthRevision() !== revision || (preserveScope && getSessionScope() !== scope)) throw new Error("Your session changed. Please try again.");
+      await setBackgroundSession(null);
       const auth = await request();
       if (getAuthRevision() !== revision || (preserveScope && getSessionScope() !== scope)) throw new Error("Your session changed. Please try again.");
       queryClient.clear();
@@ -127,21 +130,21 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const updateProfile = useCallback((body: UpdateProfileRequest) => establish(() => accountApi.updateProfile(body), true), [establish]);
 
   const logout = useCallback(async () => {
-    let revision: string | null = null;
-    // Commit the unauthenticated state before navigating. A normal batched
-    // update can unmount the protected layout before Next applies the route.
-    flushSync(() => {
-      clearSession();
-      revision = getAuthRevision();
-      setUser(null);
-      setAuthRequired(false);
-      queryClient.clear();
-    });
-    router.replace("/login");
+    const scope = getSessionScope();
     try {
-      await logoutIfCurrent(revision, () => authApi.logout());
+      await logoutWithBackgroundFence(scope, () => {
+        flushSync(() => {
+          clearSession();
+          setUser(null);
+          setAuthRequired(false);
+          queryClient.clear();
+        });
+        router.replace("/login");
+      }, () => authApi.logout());
     } catch {
-      // The local session stays signed out even when revocation is unavailable.
+      // A network failure after clearing the session is harmless; a storage
+      // failure before the fence must keep the local session intact.
+      if (getSessionScope() === scope && scope) toast.error("Could not sign out safely. Close other app tabs and try again; do not clear saved records.");
     }
   }, [queryClient, router]);
 

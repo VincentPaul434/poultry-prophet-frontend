@@ -5,14 +5,16 @@ import { useQueryClient } from "@tanstack/react-query";
 import { ApiError } from "./api-client";
 import { offlineApi, syncApi } from "./api";
 import { deliverSyncOperations } from "./sync-delivery";
+import { reconcileAcknowledgedCommands } from "./offline-reconciliation";
 import { qk } from "./query-keys";
 import { useAuth } from "./auth-context";
 import { getSessionScope, getStoredUser, isAuthRequired } from "./auth-storage";
 import { newSecureUuid } from "./uuid";
 import { getDeviceId } from "./device-id";
+import { registerBackgroundSync } from "./background-registration";
 import {
   claimOutboxOperations,
-  commitSyncedSelectionSession,
+  commitAcknowledgedOfflineSnapshot,
   getLastSuccessfulSync,
   saveBatchEventSnapshot,
   saveBatchOverviewSnapshot,
@@ -131,27 +133,33 @@ export function OfflineSyncProvider({ children }: { children: ReactNode }) {
   }, [isAuthenticated, user]);
 
   const hydrateOfflineBootstrap = useCallback(async () => {
-    if (!user?.farmId || !isAuthenticated) return;
+    if (!user?.farmId || !isAuthenticated) return false;
     try {
       const farmId = user.farmId;
+      const session = getSessionScope();
+      if (!session) return false;
+      const startedAt = Date.now();
       const data = await offlineApi.bootstrap();
-      if (scopeRef.current !== `${user.userId}:${farmId}`) return;
-      await saveOfflineBootstrap(user.userId, farmId, data);
-      await Promise.all([
-        saveBatchSnapshots(user.userId, farmId, data.batches),
-        saveDashboardSnapshot(user.userId, farmId, data.dashboard),
-        saveFarmProductSnapshots(user.userId, farmId, data.products),
+      if (scopeRef.current !== `${user.userId}:${farmId}` || getSessionScope() !== session) return false;
+      if ((await saveOfflineBootstrap(user.userId, farmId, data, startedAt)) === false) return false;
+      if (scopeRef.current !== `${user.userId}:${farmId}` || getSessionScope() !== session) return false;
+      const saved = await Promise.all([
+        saveBatchSnapshots(user.userId, farmId, data.batches, startedAt),
+        saveDashboardSnapshot(user.userId, farmId, data.dashboard, startedAt),
+        saveFarmProductSnapshots(user.userId, farmId, data.products, startedAt),
         ...(data.events ? Object.entries(data.events).map(([batchId, events]) =>
-          saveBatchEventSnapshot(user.userId, farmId, Number(batchId), events)) : []),
+          saveBatchEventSnapshot(user.userId, farmId, Number(batchId), events, startedAt)) : []),
         ...(data.overviews ? Object.entries(data.overviews).map(([, overview]) =>
-          saveBatchOverviewSnapshot(user.userId, farmId, overview)) : []),
+          saveBatchOverviewSnapshot(user.userId, farmId, overview, startedAt)) : []),
       ]);
+      return saved.every(result => result !== false) && scopeRef.current === `${user.userId}:${farmId}` && getSessionScope() === session;
     } catch (error) {
       // A bootstrap failure must not discard the previous working set. The
       // outbox can still replay independently when the server is reachable.
       if (error instanceof ApiError && error.status === 401) {
         setSnapshot((current) => ({ ...current, connection: "AUTH_REQUIRED" }));
       }
+      return false;
     }
   }, [isAuthenticated, user]);
 
@@ -182,8 +190,7 @@ export function OfflineSyncProvider({ children }: { children: ReactNode }) {
       }
       if (scopeRef.current !== scope) return;
       if (Date.now() - bootstrapAtRef.current > 5 * 60_000) {
-        await hydrateOfflineBootstrap();
-        bootstrapAtRef.current = Date.now();
+        if (await hydrateOfflineBootstrap()) bootstrapAtRef.current = Date.now();
       }
 
       if (isAuthRequired()) {
@@ -218,22 +225,47 @@ export function OfflineSyncProvider({ children }: { children: ReactNode }) {
           const response = { results: await deliverSyncOperations(body, request => syncApi.operations(request, sessionScope),
             () => scopeRef.current === scope && getSessionScope() === sessionScope && !isAuthRequired()) };
           let acknowledged = false;
+          const candidates = selected.filter(item => {
+            const result = response.results.find(value => value.operationId === item.operationId);
+            if (!result || !["APPLIED", "ALREADY_APPLIED"].includes(result.status)) return false;
+            return !["DAILY_RECORD", "SELECTION_SESSION", "SELECTION_SESSION_UPDATE"].includes(item.entityType)
+              || (result.serverId != null && Number.isSafeInteger(result.serverId) && result.serverId > 0);
+          });
+          let reconciled = false;
+          if (candidates.length) {
+            try {
+              await reconcileAcknowledgedCommands(candidates, response.results, owner,
+                { userId: user.userId, farmId: user.farmId, role: user.role }, {
+                  snapshot: operations => offlineApi.reconcileSnapshot(operations, sessionScope),
+                  current: () => scopeRef.current === scope && getSessionScope() === sessionScope && !isAuthRequired(),
+                  commit: commitAcknowledgedOfflineSnapshot,
+                });
+              reconciled = true;
+            } catch {
+              // The server may already have applied the command. Keep its stable
+              // ID until its role-scoped working set is durably saved.
+              await Promise.all(candidates.map(item => updateClaimedOutboxOperation(item.operationId, owner, {
+                status: "RETRY_WAIT", attemptCount: item.attemptCount + 1,
+                nextAttemptAt: new Date(Date.now() + backoff(item.attemptCount)).toISOString(),
+                lastErrorCode: "SNAPSHOT_PENDING", lastErrorMessage: "The record was acknowledged, but the offline data still needs to refresh.",
+                leaseOwner: undefined, leaseUntil: undefined,
+              })));
+              failureConnection = "SERVER_UNREACHABLE";
+            }
+          }
           for (const item of selected) {
             const result = response.results.find((candidate) => candidate.operationId === item.operationId);
             if (!result) {
               await updateClaimedOutboxOperation(item.operationId, owner, { status: "RETRY_WAIT", attemptCount: item.attemptCount + 1, nextAttemptAt: new Date(Date.now() + backoff(item.attemptCount)).toISOString(), lastErrorCode: "MISSING_RESULT", lastErrorMessage: "The server did not acknowledge this record; it will retry automatically.", leaseOwner: undefined, leaseUntil: undefined });
               continue;
             }
-            if (item.entityType === "DAILY_RECORD" && (result.status === "APPLIED" || result.status === "ALREADY_APPLIED")
+            if (["DAILY_RECORD", "SELECTION_SESSION", "SELECTION_SESSION_UPDATE"].includes(item.entityType) && (result.status === "APPLIED" || result.status === "ALREADY_APPLIED")
               && (result.serverId == null || !Number.isSafeInteger(result.serverId) || result.serverId <= 0)) {
               await updateClaimedOutboxOperation(item.operationId, owner, { status: "RETRY_WAIT", attemptCount: item.attemptCount + 1, nextAttemptAt: new Date(Date.now() + backoff(item.attemptCount)).toISOString(), lastErrorCode: "MISSING_RECORD_ID", lastErrorMessage: "The server acknowledgement was incomplete; this measurement will retry.", leaseOwner: undefined, leaseUntil: undefined });
               continue;
             }
             if (result.status === "APPLIED" || result.status === "ALREADY_APPLIED") {
-              if (result.serverId != null) {
-                try { await commitSyncedSelectionSession(item, result.serverId, result.serverTime); } catch { /* A server acknowledgement must not be retried because local snapshots are full. */ }
-              }
-              if (!await updateClaimedOutboxOperation(item.operationId, owner, null)) continue;
+              if (!reconciled || !candidates.some(value => value.operationId === item.operationId)) continue;
               acknowledged = true;
               queryClient.invalidateQueries({ queryKey: qk.batches.all });
               queryClient.invalidateQueries({ queryKey: qk.inputs });
@@ -371,6 +403,7 @@ export function OfflineSyncProvider({ children }: { children: ReactNode }) {
       occurredAt,
       queuedAt: new Date().toISOString(),
     });
+    await registerBackgroundSync(getSessionScope());
     await refresh();
     scheduleSync();
     return { operationId };
