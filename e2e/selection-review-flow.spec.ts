@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import type { SelectionReviewIncubation } from "../lib/types";
 
 test.use({ serviceWorkers: "block" });
 
@@ -37,7 +38,7 @@ const batch = {
   preArchiveStatus: null,
 };
 
-function reportPayload() {
+function reportPayload(incubation: SelectionReviewIncubation | null = null) {
   return {
     reportTitle: "Batch review report",
     disclaimer: "Recorded history for human review.",
@@ -82,7 +83,7 @@ function reportPayload() {
     },
     healthEvents: [],
     productUse: [],
-    incubation: null,
+    incubation,
     finance: {
       startDate: "2026-01-01",
       endDate: "2026-01-15",
@@ -605,12 +606,24 @@ test.describe("Selection review decision flow", () => {
 
   test("shows Tagalog review labels on a mobile screen", async ({ page }) => {
     await page.addInitScript(() => localStorage.setItem("pp_language", "taglish"));
-    await mockReviewBackend(page, { userId: 1, email: "manager@example.test", fullName: "Fixture Manager", role: "MANAGER", farmId: 1 }, { noReviews: true });
+    const payload = reportPayload({
+      cycleId: 1, cycleName: "Fixture cycle", incubatorCode: "A1", loadedDate: "2025-12-11",
+      eggsLoaded: 160, expectedHatchDate: "2026-01-01", actualHatchDate: "2026-01-01",
+      hatchedCount: 150, unhatchedCount: 10, removedDamagedCount: 0, hatchRate: 93.75, limitation: "",
+    });
+    await mockReviewBackend(page, { userId: 1, email: "manager@example.test", fullName: "Fixture Manager", role: "MANAGER", farmId: 1 }, { noReviews: true, payload });
     await page.goto("/batches/2/selection");
     await expect(page.getByRole("heading", { name: "Pasya sa pagsusuri" })).toBeVisible();
     await page.getByRole("button", { name: "Pasya sa pagsusuri", exact: true }).click();
     await expect(page.getByRole("button", { name: "Tapusin ang pagsusuri", exact: true })).toBeVisible();
     await expect(page.getByLabel("Pasya pagkatapos suriin")).toBeVisible();
+    await page.getByRole("tab", { name: "Kalusugan at bakuna" }).click();
+    const incubation = page.locator("details").filter({ has: page.getByText("Pagpapapisa", { exact: true }) });
+    await incubation.locator("summary").click();
+    for (const label of ["Siklo", "Mga itlog", "Napisa", "Hindi napisa"]) {
+      await expect(incubation.getByText(label, { exact: true })).toBeVisible();
+    }
+    await expect(incubation.getByText("Fixture cycle", { exact: true })).toBeVisible();
     await expect(page.locator("html")).toHaveAttribute("lang", "fil");
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   });
@@ -885,13 +898,19 @@ test.describe("Selection review decision flow", () => {
     await expect(dialog).toBeHidden();
   });
 
-  test("offers a way back from an empty event records page", async ({ page }) => {
-    await mockReviewBackend(page, { userId: 1, email: "manager@example.test", fullName: "Fixture Manager", role: "MANAGER", farmId: 1 });
-    await page.goto("/batches/2/data-entry?from=batch&view=history&page=2");
-    await expect(page.getByText("No events on this page")).toBeVisible();
-    await page.getByRole("button", { name: "Go to first page" }).click();
-    await expect(page.getByText("No events in this period")).toBeVisible();
-  });
+  for (const fixture of [
+    { language: "en", firstPage: "Go to first page", clear: "Clear search and filters", empty: "No events in this period" },
+    { language: "taglish", firstPage: "Pumunta sa unang pahina", clear: "Alisin ang paghahanap at mga panala", empty: "Walang pangyayari sa panahong ito" },
+  ]) {
+    test(`offers a way back from an empty event records page in ${fixture.language}`, async ({ page }) => {
+      await page.addInitScript(language => localStorage.setItem("pp_language", language), fixture.language);
+      await mockReviewBackend(page, { userId: 1, email: "manager@example.test", fullName: "Fixture Manager", role: "MANAGER", farmId: 1 });
+      await page.goto("/batches/2/data-entry?from=batch&view=history&page=2&concern=HIGH");
+      await page.getByRole("button", { name: fixture.firstPage }).click();
+      await page.getByRole("button", { name: fixture.clear }).click();
+      await expect(page.getByText(fixture.empty, { exact: true })).toBeVisible();
+    });
+  }
 
   test("opens the handler history without the recording form", async ({ page }) => {
     await mockReviewBackend(page, { userId: 2, email: "handler@example.test", fullName: "Fixture Handler", role: "HANDLER", farmId: 1 });

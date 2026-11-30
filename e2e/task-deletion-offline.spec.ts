@@ -43,15 +43,23 @@ test("a handler refresh removes a manager-deleted task online and from the offli
       tx.objectStore("outbox").put({ operationId: "fixture-pending-task", schemaVersion: 1, entityType: "TASK_STATUS",
         userId: 918, farmId: 919, batchId: 0, payload: { taskId: 910, status: "COMPLETED" },
         occurredAt: "2026-11-19T00:00:00Z", queuedAt: "2026-11-19T00:00:00Z", sequence: 1,
-        status: "RETRY_WAIT", attemptCount: 1, nextAttemptAt: "2999-01-01T00:00:00Z" });
+        status: "RETRY_WAIT", attemptCount: 1, nextAttemptAt: new Date(Date.now() + 300_000).toISOString() });
       tx.oncomplete = () => { db.close(); resolve(); }; tx.onerror = () => reject(tx.error); };
   }));
   deleted = true;
-  await page.getByRole("button", { name: "Refresh", exact: true }).click();
+  const isHandlerQueue = (url: string) => new URL(url).pathname === "/api/backend/tasks/handler-queue";
+  await Promise.all([
+    page.waitForResponse(response => isHandlerQueue(response.url()) && response.ok()),
+    page.getByRole("button", { name: "Refresh", exact: true }).click(),
+  ]);
   await expect(page.getByText(task.title)).toHaveCount(0);
   await expect.poll(cachedIds).not.toContain(task.id);
   unavailable = true;
-  await page.reload();
+  await Promise.all([
+    page.waitForResponse(response => isHandlerQueue(response.url()) && response.status() === 503),
+    page.reload(),
+  ]);
+  await expect(page.getByText("No tasks for now", { exact: true })).toBeVisible();
   await expect(page.getByText(task.title)).toHaveCount(0);
   const pendingExists = await page.evaluate(async () => await new Promise<boolean>((resolve, reject) => {
     const open = indexedDB.open("poultry-prophet-offline-v1"); open.onerror = () => reject(open.error);

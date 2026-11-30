@@ -260,8 +260,8 @@ function ManagerEventReport({ batchId }: { batchId: string }) {
   const emptyTitle = filters.page > 0 ? "No events on this page" : hasActiveFilters ? "No matching events" : "No events in this period";
   const emptyDescription = filters.page > 0 ? "Return to the first page to see available events." : hasActiveFilters ? "No events match these filters. Try a different search or change your filters." : "No events were recorded in the last 30 days.";
   const emptyAction = filters.page > 0
-    ? <Button type="button" variant="outline" className="min-h-11" onClick={() => updateEventUrl(router, pathname, searchParams, { page: 0 })}>Go to first page</Button>
-    : hasActiveFilters ? <Button type="button" variant="outline" className="min-h-11" onClick={() => updateEventUrl(router, pathname, searchParams, { period: "30d", start: undefined, end: undefined, type: "ALL", handlerId: "ALL", concern: "ALL", search: "", populationOnly: false, page: 0 })}>Clear search and filters</Button> : undefined;
+    ? <Button type="button" variant="outline" className="min-h-11" onClick={() => updateEventUrl(router, pathname, searchParams, { page: 0 })}>{displayText("Go to first page")}</Button>
+    : hasActiveFilters ? <Button type="button" variant="outline" className="min-h-11" onClick={() => updateEventUrl(router, pathname, searchParams, { period: "30d", start: undefined, end: undefined, type: "ALL", handlerId: "ALL", concern: "ALL", search: "", populationOnly: false, page: 0 })}>{displayText("Clear search and filters")}</Button> : undefined;
 
   const summaryMetrics = [
     { label: "Records", value: data?.totalRecords ?? "—" },
