@@ -83,7 +83,7 @@ test('worker registers a handler for closed-app background sync', () => {
   assert.equal(worker().hasHandler('sync'), true);
 });
 
-function registration(buildId, { environment = 'production', registrations = [], cacheApi = {}, controller = {}, notifications = [], windowEvents = {} } = {}) {
+function registration(buildId, { environment = 'production', registrations = [], cacheApi = {}, controller = {}, notifications = [], windowEvents = {}, pathname = '/dashboard', online = true, registerError } = {}) {
   const calls = [];
   const navigationBuildId = require('next/dist/client/navigation-build-id');
   navigationBuildId.setNavigationBuildId(buildId);
@@ -93,13 +93,27 @@ function registration(buildId, { environment = 'production', registrations = [],
   const context = {
     exports: {}, process: { env: { NODE_ENV: environment } },
     window: { location: { origin }, caches: cacheApi, addEventListener: (type, callback) => { windowEvents[type] = callback; }, removeEventListener() {} }, caches: cacheApi,
-    navigator: { serviceWorker: { controller, getRegistrations: async () => registrations, register: async (...args) => { calls.push(args); return registration; } } },
+    navigator: {
+      onLine: online,
+      serviceWorker: {
+        controller,
+        addEventListener() {},
+        removeEventListener() {},
+        getRegistrations: async () => registrations,
+        register: async (...args) => {
+          calls.push(args);
+          if (registerError) throw registerError;
+          return registration;
+        },
+      },
+    },
     console, URL,
     require(name) {
       if (name === 'react') return { useEffect: fn => fn() };
       if (name === 'sonner') return { toast: { error: (...args) => notifications.push(args), info: (...args) => notifications.push(args) } };
       if (name === '@/components/locale-provider') return { useLocale: () => ({ t: key => key }) };
       if (name === 'next/dist/client/navigation-build-id') return navigationBuildId;
+      if (name === 'next/navigation') return { usePathname: () => pathname };
       throw new Error(`Unexpected import ${name}`);
     },
   };
@@ -142,6 +156,36 @@ test('a page never requests retirement from an older controlling worker', async 
   assert.equal(messages.length, 0);
 });
 
+test('a visited recording page asks its current worker to prepare the full page', async () => {
+  const messages = [];
+  registration('current', {
+    pathname: '/batches/123/data-entry',
+    controller: { scriptURL: `${origin}/sw.js?version=current`, postMessage: message => messages.push(message) },
+  });
+  await new Promise(resolve => setImmediate(resolve));
+  const preparation = messages.find(message => message.type === 'PREPARE_VISITED_BATCH_ROUTE');
+  assert.equal(preparation?.path, '/batches/123/data-entry');
+  assert.equal(preparation?.version, 'current');
+});
+
+test('a matching controller prevents a misleading setup alert on an offline reload', async () => {
+  const notifications = [];
+  const originalError = console.error;
+  console.error = () => {};
+  try {
+    registration('current', {
+      online: false,
+      controller: { scriptURL: `${origin}/sw.js?version=current`, postMessage() {} },
+      registerError: new TypeError('Failed to fetch the service worker script'),
+      notifications,
+    });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(notifications, []);
+  } finally {
+    console.error = originalError;
+  }
+});
+
 test('route data and mutable files fetch fresh content and fall back offline', async () => {
   const sw = worker();
   for (const path of ['/dashboard?_rsc=abc', '/manifest.webmanifest', '/_next/static/development/_buildManifest.js']) {
@@ -166,6 +210,23 @@ test('fingerprinted Next assets are cache-first while navigations are network-fi
 test('offline navigation uses offline page for an uncached route', async () => {
   const sw = worker(); await sw.lifecycle('install'); sw.online = false;
   assert.equal(await (await sw.request('/unknown', { mode: 'navigate' })).text(), 'precache /offline');
+});
+
+test('a recording page visited through app navigation and its assets survive an offline reload', async () => {
+  const sw = worker();
+  await sw.lifecycle('install');
+  const url = '/batches/123/data-entry?from=home&_rsc=123';
+  const document = '<h1>Record activity</h1><script src="/_next/static/chunks/cccccccc.js"></script>';
+  sw.body = 'client navigation data';
+  await sw.request(url);
+  sw.body = document;
+  await sw.message(
+    { type: 'PREPARE_VISITED_BATCH_ROUTE', version: 'build-one', path: '/batches/123/data-entry' },
+    { id: 'page', type: 'window', url: `${origin}/batches/123/data-entry?from=home` },
+  );
+  sw.online = false;
+  assert.equal(await (await sw.request('/batches/123/data-entry?from=home', { mode: 'navigate' })).text(), document);
+  assert.ok(await sw.request('/_next/static/chunks/cccccccc.js'));
 });
 
 test('a newly installed worker prepares the task page before it activates', async () => {

@@ -123,6 +123,67 @@ test('session storage contains no access or refresh credentials, and legacy secr
   assert.equal(storage.getToken(), 'private-access');
 });
 
+test('session hydration waits for a reachable backend before rotating the refresh cookie', async () => {
+  data.clear();
+  storage.saveSession(user(1, 1, 'original'));
+  const persisted = new Map(data);
+  storage.clearSession();
+  for (const [key, value] of persisted) data.set(key, value);
+  const scope = storage.getSessionScope();
+  assert.ok(scope);
+  assert.equal(storage.getToken(), null);
+
+  const originalFetch = global.fetch;
+  const originalPost = axios.post;
+  const originalSetBackground = offlineDb.setBackgroundSession;
+  const originalOnline = navigator.onLine;
+  const calls = [];
+  let connectivity = 'unreachable';
+  navigator.onLine = true;
+  global.fetch = async (url, options) => {
+    assert.equal(url, '/api/backend/health');
+    assert.equal(options.cache, 'no-store');
+    assert.equal(options.credentials, 'omit');
+    calls.push('health');
+    if (connectivity === 'unreachable') throw new TypeError('Network temporarily unavailable');
+    if (connectivity === 'disconnecting') navigator.onLine = false;
+    return { ok: true };
+  };
+  offlineDb.setBackgroundSession = async () => { calls.push('fence'); };
+  axios.post = async () => {
+    calls.push('refresh');
+    if (connectivity !== 'reachable') throw new axios.AxiosError('Network temporarily unavailable');
+    assert.equal(storage.isRefreshUncertain(), true);
+    return { data: user(1, 1, 'renewed') };
+  };
+
+  try {
+    assert.equal(await refreshAccessToken(), null);
+    assert.deepEqual(calls, ['health']);
+    assert.equal(storage.isAuthRequired(), false);
+    assert.equal(storage.isRefreshUncertain(), false);
+    assert.equal(storage.getSessionScope(), scope);
+
+    connectivity = 'disconnecting';
+    assert.equal(await refreshAccessToken(), null);
+    assert.deepEqual(calls, ['health', 'health']);
+    assert.equal(storage.isAuthRequired(), false);
+    assert.equal(storage.isRefreshUncertain(), false);
+
+    connectivity = 'reachable';
+    navigator.onLine = true;
+    assert.equal(await refreshAccessToken(), 'renewed');
+    assert.deepEqual(calls, ['health', 'health', 'health', 'fence', 'refresh']);
+    assert.equal(storage.isRefreshUncertain(), false);
+    assert.equal(storage.getSessionScope(), scope);
+  } finally {
+    global.fetch = originalFetch;
+    navigator.onLine = originalOnline;
+    axios.post = originalPost;
+    offlineDb.setBackgroundSession = originalSetBackground;
+  }
+});
+
 test('an ambiguous refresh failure does not reuse a possibly rotated cookie', async () => {
   data.clear();
   storage.saveSession(user(1, 1, 'original'));

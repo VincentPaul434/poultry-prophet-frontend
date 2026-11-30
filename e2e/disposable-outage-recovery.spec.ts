@@ -78,12 +78,20 @@ test("a queued measurement survives an unavailable refresh and a lost sync ackno
 
     await control("unavailable");
     const before = await state();
+    let refreshAttemptsWhileUnavailable = 0;
+    page.on("request", (request) => {
+      if (request.method() === "POST" && new URL(request.url()).pathname === "/api/backend/auth/refresh") {
+        refreshAttemptsWhileUnavailable++;
+      }
+    });
     await context.setOffline(false);
-    const refreshResponse = page.waitForResponse((response) => new URL(response.url()).pathname === "/api/backend/auth/refresh", { timeout: 30_000 });
+    const healthResponse = page.waitForResponse((response) => new URL(response.url()).pathname === "/api/backend/health", { timeout: 30_000 });
     await page.reload();
-    const refresh = await refreshResponse;
-    expect(refresh.status()).toBe(503);
-    expect(refresh.headers()["x-pp-refresh-not-started"]).toBe("1");
+    const health = await healthResponse;
+    expect(health.status()).toBe(503);
+    expect(health.headers()["x-disposable-qa-gate"]).toBe(gateIdentity);
+    await expect(page.getByRole("button", { name: /Measurements/ })).toBeVisible();
+    expect(refreshAttemptsWhileUnavailable).toBe(0);
     expect((await state()).counts.refresh).toBe(before.counts.refresh);
     expect((await queue(page)).some((item) => item.operationId === operation.operationId)).toBe(true);
     expect(await get(request, `/batches/${batch.id}/records`, manager.token)).toHaveLength(0);

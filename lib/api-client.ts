@@ -108,15 +108,39 @@ export function logoutWithBackgroundFence(scope: string | null, clear: () => voi
   });
 }
 
+async function canReachBackend(): Promise<boolean> {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 8_000);
+  try {
+    const response = await fetch(`${API_PROXY_BASE_URL}/health`, {
+      cache: "no-store",
+      credentials: "omit",
+      redirect: "error",
+      signal: controller.signal,
+    });
+    return response.ok;
+  } catch {
+    return false;
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
 export async function refreshAccessToken() {
   const scope = getSessionScope();
   if (!scope) return null;
   if (!refreshPromise) {
     const rotate = async () => {
-      if (getSessionScope() !== scope || isAuthRequired() || navigator.onLine === false) return null;
+      const canRotate = () => getSessionScope() === scope && !isAuthRequired() && navigator.onLine !== false;
+      if (!canRotate()) return null;
+      // Restoring a cached identity can start as soon as the device reports a
+      // connection, before it can actually reach the API. Probe without the
+      // cookie before beginning a rotation that cannot safely be retried.
+      if (!getToken() && !isRefreshUncertain() && !await canReachBackend()) return null;
       // A worker cannot see the page's uncertain-refresh flag. Fence it before
       // a rotating request and restore only after an unambiguous result.
       const background = await getBackgroundSession();
+      if (!canRotate()) return null;
       await setBackgroundSession(null);
       const restoreBackground = async () => {
         if (!background || getSessionScope() !== scope || isAuthRequired() || isRefreshUncertain()) return;
@@ -126,6 +150,10 @@ export async function refreshAccessToken() {
         if (sessionId !== background.sessionId || identity?.userId !== background.userId || identity.farmId !== background.farmId) return;
         try { await setBackgroundSession(background); } catch { /* Fail closed; foreground sync remains available. */ }
       };
+      if (!canRotate()) {
+        await restoreBackground();
+        return null;
+      }
       // Check only after acquiring the cross-tab lock: while another tab owns
       // it, refreshUncertain can describe an active request, not an orphan.
       // A flag left behind after that owner finishes must never be replayed.

@@ -259,16 +259,34 @@ function historyStatusForOutboxStatus(status: OutboxStatus): SyncHistoryStatus {
   return ["PENDING", "SYNCING", "RETRY_WAIT"].includes(status) ? "PENDING" : "FAILED";
 }
 
-export function mergeSyncHistoryEntries(entries: SyncHistoryEntry[], updates: SyncHistoryEntry[]) {
+export function mergeSyncHistoryEntries(
+  entries: SyncHistoryEntry[],
+  updates: SyncHistoryEntry[],
+  activeItems: ActiveOutboxOperation[] = [],
+) {
   const merged = new Map(entries.map((entry) => [entry.operationId, entry]));
   for (const update of updates) {
     const previous = merged.get(update.operationId);
+    // A history response can precede a device acknowledgement made by another tab.
+    if (previous?.status === "SYNCED" && update.status !== "SYNCED"
+      && Date.parse(update.updatedAt) <= Date.parse(previous.updatedAt)) continue;
     merged.set(update.operationId, {
       ...previous,
       ...update,
       queuedAt: previous?.queuedAt ?? update.queuedAt,
       occurredAt: previous?.occurredAt ?? update.occurredAt,
     });
+  }
+  // A remote receipt can arrive before this device finishes reconciliation.
+  // Keep the active outbox status until the local acknowledgement commits.
+  for (const item of activeItems) {
+    const previous = merged.get(item.operationId);
+    merged.set(item.operationId, historyEntryFromOperation(
+      item,
+      historyStatusForOutboxStatus(item.status),
+      item.lastAttemptAt ?? previous?.updatedAt ?? item.queuedAt,
+      item.lastErrorMessage,
+    ));
   }
   return [...merged.values()]
     .sort((left, right) => Date.parse(right.updatedAt) - Date.parse(left.updatedAt))
