@@ -6,15 +6,17 @@ const emptyPage = { items: [], page: 0, size: 10, totalItems: 0, totalPages: 0, 
 const product = { id: 9, brandName: "Test vaccine", productType: "VACCINE", stockUnit: "vial", stockOnHand: 10, averageUnitCost: 10, valuationStatus: "VALUED", active: true, allowFractionalQuantity: false, lowStock: false };
 const dose = { id: 31, batchId: 35, vaccineName: "Test vaccine", farmProductId: 9, ageDay: 7, dueDate: "2026-11-08", status: "SCHEDULED", displayState: "OVERDUE" };
 
-async function setup(page: Page, origin: string, archived = false, loseProductResponse = false) {
+async function setup(page: Page, origin: string, {
+  archived = false, loseProductResponse = false, language = "en",
+}: { archived?: boolean; loseProductResponse?: boolean; language?: "en" | "taglish" } = {}) {
   const calls: { path: string; key?: string; payload: unknown }[] = [];
   const batch = { id: 35, farmId: 1, name: "Test batch", initialPopulation: 200, currentPopulation: 200,
     populationStatus: "VALID", startDate: "2026-11-01", hatchDate: "2026-11-01", farmEntryDate: "2026-11-01",
     stageName: "Brooding", status: archived ? "ARCHIVED" : "ACTIVE", handlerUserIds: [] };
-  await page.addInitScript(user => {
+  await page.addInitScript(({ user, language }) => {
     localStorage.setItem("pp_auth_session", JSON.stringify({ sessionId: "ui-critical-fixture", user }));
-    localStorage.setItem("pp_language", "en");
-  }, manager);
+    localStorage.setItem("pp_language", language);
+  }, { user: manager, language });
   await page.route("**/*", async route => {
     const request = route.request(); const url = new URL(request.url());
     if (url.origin !== origin) return route.abort("blockedbyclient");
@@ -68,6 +70,23 @@ async function setup(page: Page, origin: string, archived = false, loseProductRe
   });
   return calls;
 }
+
+test("manager task pagination and status filters follow the selected language", async ({ page, baseURL }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await setup(page, new URL(baseURL!).origin, { language: "taglish" });
+  await page.route("**/api/backend/tasks?*", route => route.fulfill({ json: emptyPage }));
+  await page.goto("/tasks");
+
+  await expect(page.getByText("0–0 sa 0 gawain", { exact: true })).toBeVisible();
+  await expect(page.getByText("Pahina 1 sa 1", { exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Nakaraan", exact: true })).toBeDisabled();
+  await page.getByRole("button", { name: "Mga panala", exact: true }).click();
+  const status = page.getByRole("combobox", { name: "Katayuan" });
+  await expect(status.getByRole("option", { name: "Hindi pa tapos" })).toHaveCount(1);
+  await status.selectOption({ label: "Tapos na" });
+  await page.getByRole("button", { name: "Isara", exact: true }).first().click();
+  await expect(page.getByText("Katayuan: Tapos na", { exact: true })).toBeVisible();
+});
 
 test("manager can reach all pending stock reviews", async ({ page, baseURL }) => {
   await setup(page, new URL(baseURL!).origin);
@@ -146,7 +165,7 @@ test("a lost correction response remains recoverable after reload", async ({ pag
 });
 
 test("archived batch exposes vaccine history without record actions", async ({ page, baseURL }) => {
-  await setup(page, new URL(baseURL!).origin, true);
+  await setup(page, new URL(baseURL!).origin, { archived: true });
   await page.goto("/batches/35");
   await expect(page.getByText("Review older untracked vaccine records")).toBeVisible();
   await expect(page.getByRole("button", { name: "Record Test vaccine" })).toHaveCount(0);
@@ -259,7 +278,7 @@ test("manager can create a whole-unit product and cannot start with fractional s
 });
 
 test("a lost product creation response can be safely retried after reload", async ({ page, baseURL }) => {
-  const calls = await setup(page, new URL(baseURL!).origin, false, true);
+  const calls = await setup(page, new URL(baseURL!).origin, { loseProductResponse: true });
   await page.goto("/inputs");
   await page.getByRole("button", { name: "Add product", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "Add farm product" });
