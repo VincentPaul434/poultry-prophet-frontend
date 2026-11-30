@@ -6,9 +6,10 @@ import { shouldUseOfflineSnapshot } from "@/lib/api-client";
 import { useAuth } from "@/lib/auth-context";
 import { useOfflineSync } from "@/lib/offline-sync-provider";
 import { newSecureUuid } from "@/lib/uuid";
+import { todayIso } from "@/lib/format";
 import { qk } from "@/lib/query-keys";
 import type { BatchEvent, BatchEventReport, CreateBatchEventRequest, EventType } from "@/lib/types";
-import { getBatchEventSnapshot, listOutbox, saveBatchEventSnapshot } from "@/lib/offline-db";
+import { compareBatchEvents, getBatchEventSnapshot, listOutbox, saveBatchEventSnapshot } from "@/lib/offline-db";
 
 const eventTypes: EventType[] = [
   "MORTALITY", "HEALTH_DEATH", "ACCIDENTAL_DEATH", "SUSPECTED_PREDATION", "CONFIRMED_PREDATION",
@@ -24,7 +25,11 @@ function toQueuedEvent(operation: Awaited<ReturnType<typeof listOutbox>>[number]
   const payload = operation.payload;
   if (operation.entityType !== "BATCH_EVENT" || operation.batchId !== batchId || !isEventType(payload.eventType)) return null;
   const eventType = payload.eventType;
-  const eventDate = typeof payload.eventDate === "string" ? payload.eventDate : operation.occurredAt.slice(0, 10);
+  // Older queues used noon in the envelope while the payload held the recording instant.
+  const occurredAt = typeof payload.occurredAt === "string" ? payload.occurredAt : operation.occurredAt;
+  const envelopeTime = new Date(operation.occurredAt);
+  const eventDate = typeof payload.eventDate === "string" ? payload.eventDate
+    : Number.isFinite(envelopeTime.getTime()) ? todayIso(envelopeTime) : "";
   return {
     id: -operation.sequence,
     batchId,
@@ -38,7 +43,7 @@ function toQueuedEvent(operation: Awaited<ReturnType<typeof listOutbox>>[number]
     details: typeof payload.details === "string" ? payload.details : null,
     tags: typeof payload.tags === "string" ? payload.tags : null,
     createdAt: operation.queuedAt,
-    occurredAt: operation.occurredAt,
+    occurredAt,
     operationId: operation.operationId,
     populationDelta: typeof payload.populationDelta === "number" ? payload.populationDelta : null,
     saleAmount: typeof (payload.saleDetails as { amount?: unknown } | undefined)?.amount === "number"
@@ -62,7 +67,7 @@ async function getQueuedEvents(batchId: number, user: NonNullable<ReturnType<typ
 function mergeEvents(events: BatchEvent[], queued: BatchEvent[], limit: number) {
   const operationIds = new Set(events.map((event) => event.operationId).filter((id): id is string => Boolean(id)));
   return [...events, ...queued.filter((event) => !event.operationId || !operationIds.has(event.operationId))]
-    .sort((a, b) => b.eventDate.localeCompare(a.eventDate) || b.createdAt.localeCompare(a.createdAt) || b.id - a.id)
+    .sort(compareBatchEvents)
     .slice(0, limit);
 }
 
@@ -116,11 +121,12 @@ export function useCreateEvent(batchId: number | string) {
     networkMode: "always",
     mutationFn: async (body: CreateBatchEventRequest) => {
       const operationId = body.operationId ?? newSecureUuid();
+      const occurredAt = body.occurredAt ?? new Date().toISOString();
       await enqueue({
         entityType: "BATCH_EVENT",
         batchId: Number(batchId),
-        occurredAt: body.occurredAt ?? `${body.eventDate ?? new Date().toISOString().slice(0, 10)}T12:00:00.000Z`,
-        payload: { ...body, operationId, occurredAt: body.occurredAt ?? new Date().toISOString() },
+        occurredAt,
+        payload: { ...body, operationId, occurredAt },
       });
       return { operationId };
     },

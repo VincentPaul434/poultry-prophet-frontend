@@ -785,7 +785,7 @@ export async function commitAcknowledgedOfflineSnapshot(
     const old = eventRows.find(row => sameScope(row) && row.batchId === Number(batchId));
     const merged = new Map((old?.events ?? []).map(event => [event.id, event]));
     for (const event of events) merged.set(event.id, event);
-    const values = [...merged.values()].sort((a, b) => b.eventDate.localeCompare(a.eventDate) || b.createdAt.localeCompare(a.createdAt)).slice(0, 200);
+    const values = [...merged.values()].sort(compareBatchEvents).slice(0, 200);
     tx.objectStore(EVENT_STORE).put({ key: `${farmKey}:${batchId}`, ...scope, batchId: Number(batchId), events: values });
   }
   // A changed batch can invalidate any previously cached custom-period report.
@@ -980,6 +980,20 @@ export async function getSelectionReviewSnapshot(userId: number, farmId: number,
   return result?.payload ?? null;
 }
 
+export function batchEventTime(event: BatchEvent) {
+  return event.occurredAt ?? event.createdAt;
+}
+
+export function compareBatchEvents(a: BatchEvent, b: BatchEvent) {
+  const left = batchEventTime(a);
+  const right = batchEventTime(b);
+  return b.eventDate.localeCompare(a.eventDate)
+    || Date.parse(right) - Date.parse(left)
+    // Date.parse handles offsets but truncates the database's fractional seconds to milliseconds.
+    || Number(right?.match(/\.\d+/)?.[0] ?? 0) - Number(left?.match(/\.\d+/)?.[0] ?? 0)
+    || b.id - a.id;
+}
+
 export async function saveBatchEventSnapshot(userId: number, farmId: number, batchId: number, events: BatchEvent[], requestStartedAt?: number) {
   const db = await openDatabase();
   const tx = db.transaction([EVENT_STORE, META_STORE], "readwrite");
@@ -991,7 +1005,7 @@ export async function saveBatchEventSnapshot(userId: number, farmId: number, bat
   const merged = new Map<number, BatchEvent>();
   for (const event of [...(existing?.events ?? []), ...events]) merged.set(event.id, event);
   const combined = [...merged.values()]
-    .sort((a, b) => b.eventDate.localeCompare(a.eventDate) || b.createdAt.localeCompare(a.createdAt))
+    .sort(compareBatchEvents)
     .slice(0, 200);
   store.put({
     key,

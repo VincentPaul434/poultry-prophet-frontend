@@ -107,6 +107,13 @@ test.describe("Mobile responsive smoke tests", () => {
     await expect(navigation.getByRole("link", { name: "Buod ng manukan" })).toBeVisible();
     await expect(navigation.getByRole("button", { name: "Buksan ang iba pang pahina" })).toBeVisible();
 
+    const historyButton = header.getByRole("button", { name: "Buksan ang kasaysayan ng pagpapadala" });
+    await historyButton.click();
+    const history = page.getByRole("dialog", { name: "Kasaysayan ng pagpapadala" });
+    await expect(history.getByRole("button", { name: "Ipadala ngayon" })).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(history).toBeHidden();
+
     const columns = await header.evaluate((element) => {
       const [left, center, right] = Array.from(element.children).map((child) => child.getBoundingClientRect());
       return {
@@ -122,7 +129,7 @@ test.describe("Mobile responsive smoke tests", () => {
     await expectNoHorizontalOverflow(page);
   });
 
-  test("handler header puts connection status beside the profile and the system mark on the left", async ({ page, context }) => {
+  test("handler shell keeps delivery visible and opens history from the profile", async ({ page, context }) => {
     const user = {
       userId: 8,
       email: "handler@example.test",
@@ -185,19 +192,72 @@ test.describe("Mobile responsive smoke tests", () => {
     const header = page.getByTestId("mobile-app-header");
     const logo = header.getByTestId("mobile-app-logo");
     const identity = header.getByTestId("mobile-farm-identity");
-    const status = header.getByRole("status");
+    const tools = page.getByLabel("Mga kasangkapan sa pahina");
+    const status = tools.getByRole("status");
     const profile = header.getByRole("button", { name: "Buksan ang mga pagpipilian sa sarili" });
     await expect(logo).toBeVisible();
     await expect(status).toBeVisible();
     await expect(profile).toBeVisible();
 
-    const columns = await Promise.all([logo, identity, status, profile].map((locator) => locator.evaluate((element) => {
+    const columns = await Promise.all([logo, identity, profile].map((locator) => locator.evaluate((element) => {
       const { left, right } = element.getBoundingClientRect();
       return { left, right };
     })));
     expect(columns[0].right).toBeLessThanOrEqual(columns[1].left + 0.5);
     expect(columns[1].right).toBeLessThanOrEqual(columns[2].left + 0.5);
-    expect(columns[2].right).toBeLessThanOrEqual(columns[3].left + 0.5);
+
+    const refresh = tools.getByRole("button", { name: "Kunin ang pinakabago", exact: true });
+    await expect(status).toHaveText("Online");
+    await expect(refresh).toHaveText("");
+    const target = await refresh.boundingBox();
+    expect(target?.height).toBe(44);
+    expect(target?.width).toBe(44);
+    await expect(page.getByRole("button", { name: /kasaysayan ng pagpapadala/i })).toHaveCount(0);
     await expectNoHorizontalOverflow(page);
+
+    await page.screenshot({ path: test.info().outputPath("handler-shell.png") });
+    const history = page.getByRole("dialog", { name: "Kasaysayan ng pagpapadala" });
+    await profile.click();
+    await page.getByRole("button", { name: "Kasaysayan ng pagpapadala" }).click();
+    await expect(history).toBeVisible();
+    const syncNow = history.getByRole("button", { name: "Ipadala ngayon" });
+    await expect(syncNow).toBeEnabled();
+    await context.setOffline(true);
+    await expect(syncNow).toBeDisabled();
+    await page.keyboard.press("Escape");
+    await expect(history).toBeHidden();
+    await expect(refresh).toBeDisabled();
+    await context.setOffline(false);
+    await expect(refresh).toBeEnabled();
+
+    await page.setViewportSize({ width: 1080, height: 800 });
+    await page.getByRole("button", { name: "Buksan ang mga pagpipilian ng gumagamit" }).click();
+    await page.getByRole("menuitem", { name: "Kasaysayan ng pagpapadala" }).click();
+    await expect(history).toBeVisible();
+    await expectNoHorizontalOverflow(page);
+
+    // Archived operations are absent from the active outbox but still readable.
+    await page.evaluate(async () => {
+      const db = await new Promise<IDBDatabase>((resolve, reject) => {
+        const request = indexedDB.open("poultry-prophet-offline-v1");
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+      });
+      const tx = db.transaction("outbox", "readwrite");
+      tx.objectStore("outbox").put({
+        operationId: "archived-schedule", userId: 8, farmId: 1, batchId: 9, sequence: 1,
+        status: "ARCHIVED", entityType: "VACCINATION_SCHEDULE", payload: { program: { name: "Fixture schedule" } },
+      });
+      await new Promise<void>((resolve, reject) => {
+        tx.oncomplete = () => resolve();
+        tx.onabort = () => reject(tx.error);
+      });
+      db.close();
+      window.dispatchEvent(new Event("pp-offline-outbox-changed"));
+    });
+    await history.getByRole("button", { name: "Mga naka-save na kopya" }).click();
+    const copies = page.getByRole("dialog", { name: "Mga naka-save na kopya" });
+    await copies.getByText("Mga kopyang hindi na ipapadala", { exact: false }).click();
+    await expect(copies.getByText("Fixture schedule · Batch 9")).toBeVisible();
   });
 });

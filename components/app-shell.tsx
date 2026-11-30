@@ -5,7 +5,7 @@ import { useLocale as useDisplayLocale } from "@/components/locale-provider";
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { Bell, ChevronDown, ChevronUp, ClipboardList, Egg, LayoutDashboard, LineChart, LogOut, MoreHorizontal, Package, Plus, Settings, UserCircle2 } from "lucide-react";
+import { Bell, ChevronDown, ChevronUp, ClipboardList, Egg, History, LayoutDashboard, LineChart, LogOut, MoreHorizontal, Package, Plus, Settings, UserCircle2 } from "lucide-react";
 import { toast } from "sonner";
 import { useAuth } from "@/lib/auth-context";
 import { useFarmAlerts, useFarmAlertSummary } from "@/hooks/use-analytics";
@@ -104,6 +104,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const isOnline = useNetworkStatus();
   const release = useReleaseVersion(!!user);
   const [logoutDialogOpen, setLogoutDialogOpen] = useState(false);
+  const [accountMenuOpen, setAccountMenuOpen] = useState(false);
+  const [handlerHistoryOpen, setHandlerHistoryOpen] = useState(false);
+  const isHandler = user?.role === "HANDLER";
   const [profileOpen, setProfileOpen] = useState(false);
   const contentScrollRef = useRef<HTMLDivElement>(null);
   const unread = authRequired ? 0 : (alertSummary?.activeTotal ?? activeAlerts?.length ?? 0) + (incubationAttention?.length ?? 0);
@@ -220,7 +223,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         </SidebarContent>
 
         <SidebarFooter className="gap-1 border-t border-sidebar-border px-3 py-4">
-          <DropdownMenu open={profileOpen} onOpenChange={setProfileOpen}>
+          <DropdownMenu open={accountMenuOpen} onOpenChange={setAccountMenuOpen}>
             <DropdownMenuTrigger
               render={<Button type="button" variant="ghost" aria-label={displayText("Open account menu")} />}
               className="flex min-h-12 w-full items-center gap-3 rounded-xl bg-sidebar-accent/70 px-3 py-2.5 text-left outline-hidden transition-colors hover:bg-sidebar-accent focus-visible:ring-2 focus-visible:ring-sidebar-ring"
@@ -238,7 +241,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                   {user?.email}
                 </span>
               </span>
-              {profileOpen ? (
+              {accountMenuOpen ? (
                 <ChevronUp className="size-4 shrink-0 text-sidebar-foreground/60" aria-hidden="true" />
               ) : (
                 <ChevronDown className="size-4 shrink-0 text-sidebar-foreground/60" aria-hidden="true" />
@@ -248,6 +251,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               <DropdownMenuItem render={<Link href="/settings" />}>
                 <Settings className="size-4" aria-hidden="true" />
                 {displayText("Settings")}</DropdownMenuItem>
+              {isHandler && <DropdownMenuItem onClick={() => setHandlerHistoryOpen(true)}>
+                <History className="size-4" aria-hidden="true" />{t("sync.history")}
+              </DropdownMenuItem>}
               <DropdownMenuItem variant="destructive" onClick={() => setLogoutDialogOpen(true)}>
                 <LogOut className="size-4" aria-hidden="true" />
                 {displayText("Sign out")}</DropdownMenuItem>
@@ -281,6 +287,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         open={profileOpen}
         onOpenChange={setProfileOpen}
         user={user}
+        onHistory={() => { setProfileOpen(false); setHandlerHistoryOpen(true); }}
         onSignOut={() => {
           setProfileOpen(false);
           setLogoutDialogOpen(true);
@@ -299,9 +306,16 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
           <div className={cn("shrink-0 px-4 sm:px-6 lg:px-8 xl:px-10", pathname === "/tasks" ? "pt-0" : "pt-3")}>
             <NetworkStatusBanner />
-            <div aria-label={displayText("Page tools")} className="mb-2 flex min-w-0 items-center justify-between gap-3">
+            <div aria-label={displayText("Page tools")} className="mb-2 flex min-w-0 flex-wrap items-center gap-x-3">
               <div className="min-w-0">{backendEnvironment === "local" || backendEnvironment === "validation" ? <span className="inline-flex rounded-full bg-muted px-3 py-1.5 text-sm font-medium text-muted-foreground">{backendEnvironment === "local" ? "Local preview" : "Test environment"}</span> : null}</div>
-              <div className="flex shrink-0 items-center gap-3"><span className="hidden md:inline-flex"><SyncStatusIndicator /></span><DataRefreshControl /></div>
+              <div className="ml-auto flex min-w-0 max-w-full items-center gap-1">
+                {isHandler ? (
+                  <SyncStatusIndicator handlerHistory={{ open: handlerHistoryOpen, onOpenChange: setHandlerHistoryOpen }} />
+                ) : (
+                  <span className="hidden md:inline-flex"><SyncStatusIndicator /></span>
+                )}
+                <DataRefreshControl />
+              </div>
             </div>
             <SyncReadinessBanner />
             <WelcomeBackSyncBanner />
@@ -426,14 +440,16 @@ function HandlerProfileSheet({
   open,
   onOpenChange,
   user,
+  onHistory,
   onSignOut,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   user: ReturnType<typeof useAuth>["user"];
+  onHistory: () => void;
   onSignOut: () => void;
 }) {
-  const { display: displayText } = useDisplayLocale();
+  const { display: displayText, t } = useLocale();
   if (!user || user.role !== "HANDLER") return null;
 
   return (
@@ -467,6 +483,9 @@ function HandlerProfileSheet({
             <Settings className="size-5 text-primary" aria-hidden="true" />
             <span>{displayText("Settings")}</span>
           </Link>
+          <Button type="button" variant="outline" className="min-h-12 w-full justify-start gap-3 rounded-xl px-3 font-semibold shadow-none" onClick={onHistory}>
+            <History className="size-5 text-primary" aria-hidden="true" />{t("sync.history")}
+          </Button>
           <Button type="button" variant="destructive" className="mt-4 min-h-12 w-full" onClick={onSignOut}>
             <LogOut aria-hidden="true" />
             {displayText("Sign out")}</Button>

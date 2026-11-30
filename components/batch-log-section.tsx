@@ -28,7 +28,7 @@ import { useCreateRecord, useRecords } from "@/hooks/use-records";
 import { useCreateEvent } from "@/hooks/use-events";
 import { useCreateFarmInput, useFarmProducts, useRecordVaccination, useSexComposition, useVaccinationPlan } from "@/hooks/use-operations";
 import { ApiError } from "@/lib/api-client";
-import { OfflineStorageError } from "@/lib/offline-db";
+import { batchEventTime, compareBatchEvents, OfflineStorageError } from "@/lib/offline-db";
 import { formatDate, formatDateTime, isFutureDate, todayIso } from "@/lib/format";
 import type { BatchEvent } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -651,11 +651,7 @@ export function EventTimeline({ events }: { events: BatchEvent[] }) {
     );
   }
 
-  const sortedEvents = [...events].sort((a, b) =>
-    b.eventDate.localeCompare(a.eventDate)
-    || b.createdAt.localeCompare(a.createdAt)
-    || b.id - a.id,
-  );
+  const sortedEvents = [...events].sort(compareBatchEvents);
   const byDate = sortedEvents.reduce<Record<string, BatchEvent[]>>((acc, e) => {
     if (!acc[e.eventDate]) acc[e.eventDate] = [];
     acc[e.eventDate].push(e);
@@ -678,7 +674,7 @@ export function EventTimeline({ events }: { events: BatchEvent[] }) {
                 const quantity = ev.affectedCount > 0 ? `${ev.affectedCount} bird${ev.affectedCount !== 1 ? "s" : ""}` : null;
                 const syncNeedsReview = ev.syncStatus === "CONFLICT" || ev.syncStatus === "REJECTED" || ev.syncStatus === "AUTH_REQUIRED";
                 const tags = ev.tags ? ev.tags.split(",").filter((tag) => Boolean(tag) && !tag.startsWith("SALE_PURPOSE:")) : [];
-                const secondary = [sex, ev.handlerName, formatDateTime(ev.createdAt)].filter(Boolean).join(" · ");
+                const secondary = [sex, ev.handlerName, formatDateTime(batchEventTime(ev))].filter(Boolean).join(" · ");
                 return (
                   <div key={ev.id} className="grid grid-cols-[2rem_minmax(0,1fr)_auto] gap-2.5 border-b px-3 py-3 last:border-b-0 sm:gap-3 sm:px-4">
                     <span className="mt-0.5 flex size-8 items-center justify-center rounded-xl bg-muted text-muted-foreground" aria-hidden="true">

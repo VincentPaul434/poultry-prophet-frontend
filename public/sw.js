@@ -18,6 +18,16 @@ async function withinPreparationDeadline(deadline, run) {
   finally { clearTimeout(timer); }
 }
 
+// Match the foreground history order before trimming the background snapshot.
+function compareBatchEvents(a, b) {
+  const left = a.occurredAt ?? a.createdAt;
+  const right = b.occurredAt ?? b.createdAt;
+  return b.eventDate.localeCompare(a.eventDate)
+    || Date.parse(right) - Date.parse(left)
+    || Number(right?.match(/\.\d+/)?.[0] ?? 0) - Number(left?.match(/\.\d+/)?.[0] ?? 0)
+    || b.id - a.id;
+}
+
 function batchRoute(pathname) {
   const match = pathname.match(/^\/batches\/([1-9]\d*)(?:\/(data-entry|selection))?\/?$/);
   if (!match || !Number.isSafeInteger(Number(match[1]))) return null;
@@ -355,7 +365,7 @@ async function backgroundSettle(db, item, owner, patch, result, requestStartedAt
         const merged = new Map((old?.events || []).map(value => [value.id, value]));
         for (const row of rows) merged.set(row.id, row);
         tx.objectStore("batchEventSnapshots").put({ key: `${farmKey}:${batchId}`, ...scope, batchId: Number(batchId),
-          events: [...merged.values()].sort((a, b) => b.eventDate.localeCompare(a.eventDate) || b.createdAt.localeCompare(a.createdAt)).slice(0, 200) });
+          events: [...merged.values()].sort(compareBatchEvents).slice(0, 200) });
       }
       for (const row of meta) {
         if (item.batchId > 0 && row.key.startsWith(`${prefix}${item.batchId}:${data.role}:`)) metadata.delete(row.key);

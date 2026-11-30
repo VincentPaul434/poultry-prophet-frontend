@@ -1126,8 +1126,8 @@ export interface BatchEvent {
   title: string;
   details: string | null;
   tags: string | null; // comma-separated
-  createdAt: string; // ISO instant — when the log was submitted
-  occurredAt?: string | null;
+  createdAt: string; // Server creation time, or queue time on a pending row
+  occurredAt?: string | null; // Handler's recording instant, when available
   operationId?: string | null;
   populationDelta?: number | null;
   populationAfter?: number | null;
@@ -1147,6 +1147,7 @@ export interface BatchEventReport {
   totalRecords: number;
   deathRecords: number;
   birdsLost: number;
+  missingBirds?: number;
   healthConcerns: number;
   populationMovements: number;
   vaccineMedicineRecords: number;

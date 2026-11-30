@@ -250,7 +250,7 @@ function ManagerEventReport({ batchId }: { batchId: string }) {
     search: filters.search.trim() || undefined,
     populationOnly: filters.populationOnly,
   };
-  const report = useBatchEventReport(batchId, { ...commonParams, type: undefined });
+  const report = useBatchEventReport(batchId, commonParams);
   const records = useBatchEventPage(batchId, { ...commonParams, page: filters.page, size: 20 });
   const data = report.data;
   const rows = records.data?.items ?? [];
@@ -265,8 +265,9 @@ function ManagerEventReport({ batchId }: { batchId: string }) {
 
   const summaryMetrics = [
     { label: "Records", value: data?.totalRecords ?? "—" },
-    { label: "Birds lost", value: data?.birdsLost ?? "—" },
-    { label: "Health", value: data?.healthConcerns ?? "—", fullWidthOnMobile: true },
+    { label: "Recorded deaths", value: data?.birdsLost ?? "—" },
+    { label: "Reported missing", value: data?.missingBirds ?? "—" },
+    { label: "Health", value: data?.healthConcerns ?? "—" },
   ];
   return <div className="flex min-h-0 flex-1 flex-col space-y-4">
     <div className="flex items-center gap-2">
@@ -289,7 +290,7 @@ function ManagerEventReport({ batchId }: { batchId: string }) {
         </DialogContent>
       </Dialog>
     </div>
-    <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4">{summaryMetrics.map(({ label, value, fullWidthOnMobile }) => <Card key={label} className={fullWidthOnMobile ? "col-span-2 py-0 shadow-none sm:col-span-1" : "py-0 shadow-none"}><CardContent className="gap-0 p-4"><p className="text-xs text-muted-foreground">{displayText(label)}</p><p className="mt-1 text-xl font-bold tabular-nums">{value}</p></CardContent></Card>)}</div>
+    <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 sm:gap-4">{summaryMetrics.map(({ label, value }) => <Card key={label} className="py-0 shadow-none"><CardContent className="gap-0 p-4"><p className="text-xs text-muted-foreground">{displayText(label)}</p><p className="mt-1 text-xl font-bold tabular-nums">{value}</p></CardContent></Card>)}</div>
       <div className="flex min-h-0 min-w-0 flex-col rounded-2xl border bg-card p-4">
         <div className="flex flex-wrap items-center justify-between gap-2"><h2 className="font-semibold">{filters.type === "ALL" ? displayText("Event records") : displayText(eventLabel(filters.type))}</h2>{filters.type !== "ALL" && <Button size="sm" variant="outline" onClick={() => updateEventUrl(router, pathname, searchParams, { type: "ALL", page: 0 })}>{displayText("Clear type filter")}</Button>}</div>
         {records.isLoading && !records.data ? <p role="status" className="py-8 text-center text-sm text-muted-foreground">{displayText("Loading events…")}</p> : records.isError && !records.data ? <div role="alert" className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-warning-border bg-warning-muted/50 p-4 text-sm text-warning-ink"><span>{displayText("Could not load events.")}</span><Button type="button" size="sm" variant="outline" onClick={() => void records.refetch()}>{displayText("Try again")}</Button></div> : rows.length === 0 ? <TableEmptyState icon={<ClipboardList className="size-5" />} title={displayText(emptyTitle)} description={displayText(emptyDescription)} action={emptyAction} /> : <>

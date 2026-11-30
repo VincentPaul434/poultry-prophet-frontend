@@ -102,3 +102,53 @@ test('an older remote pending response cannot roll back a confirmed device recor
   assert.equal(entry.status, 'SYNCED');
   assert.equal(entry.syncedAt, '2026-11-30T20:08:00Z');
 });
+
+function renderSummary(changes, language = 'en', authRequired = false, online = true) {
+  const { getMessage } = load('lib/i18n.ts', {});
+  const { SyncSummary } = load('components/sync-summary.tsx', {
+    'react/jsx-runtime': require('react/jsx-runtime'),
+    'lucide-react': require('lucide-react'),
+    'next/navigation': { useRouter: () => ({}) },
+    '@/hooks/use-network-status': { useNetworkStatus: () => online },
+    '@/components/locale-provider': { useLocale: () => ({ language, t: key => getMessage(language, key) }) },
+    '@/lib/auth-context': { useAuth: () => ({ authRequired }) },
+    '@/lib/utils': { cn: (...values) => values.filter(Boolean).join(' ') },
+    '@/components/ui/button': { Button: ({ children }) => React.createElement('button', null, children) },
+  });
+  return renderToStaticMarkup(React.createElement(SyncSummary, {
+    snapshot: { ...ready, pendingCount: 0, ...changes }, onReview: () => {},
+  }));
+}
+
+for (const [language, queued, retry, confirmed, storage, signIn, review] of [
+  ['en', 'queued', 'Retrying automatically', 'Last sent', 'Check device storage', 'Sign in to send', 'Review outbox'],
+  ['taglish', 'nakapila', 'Kusang susubukang muli', 'Huling naipadala', 'Suriin ang imbakan', 'Mag-sign in para maipadala', 'Suriin ang outbox'],
+]) {
+  test(`${language}: queued and retrying records stay passive and supersede an older receipt`, () => {
+    for (const status of ['PENDING', 'RETRY_WAIT']) {
+      const snapshot = { pendingCount: 1, items: [{ status }] };
+      const markup = renderSummary(snapshot, language);
+      assert.ok(markup.includes(`1 ${queued}`));
+      assert.equal(markup.includes(retry), status === 'RETRY_WAIT');
+      assert.doesNotMatch(markup, /<button/);
+      assert.ok(!markup.includes(confirmed));
+      assert.ok(renderSummary(snapshot, language, false, false).includes(`Offline · 1 ${queued}`));
+    }
+  });
+
+  test(`${language}: confirmation requires the latest delivery to have a receipt and no active records`, () => {
+    assert.ok(renderSummary({}, language).includes(confirmed));
+    for (const entry of [undefined, { ...old, status: 'FAILED' }, { ...old, status: 'PENDING' }, { ...old, syncedAt: undefined }]) {
+      assert.ok(!renderSummary({ history: entry ? [entry, old] : [] }, language).includes(confirmed));
+    }
+    assert.ok(!renderSummary({ connection: 'SERVER_UNREACHABLE' }, language).includes(confirmed));
+  });
+
+  test(`${language}: storage, sign-in and review are visible together during a background check`, () => {
+    const markup = renderSummary({ connection: 'CHECKING', storageAvailable: false, items: [{ status: 'REJECTED' }, { status: 'CONFLICT' }, { status: 'AUTH_REQUIRED' }] }, language);
+    for (const message of [storage, signIn, review]) assert.ok(markup.includes(message));
+    assert.equal((markup.match(/<button>/g) ?? []).length, 2);
+    assert.ok(!markup.includes(confirmed));
+    assert.ok(renderSummary({}, language, true).includes(signIn));
+  });
+}
