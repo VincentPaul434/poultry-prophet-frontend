@@ -22,6 +22,7 @@ import { PageHeader } from "@/components/page-header";
 import { cn } from "@/lib/utils";
 import { formatDate } from "@/lib/format";
 import { getEventLogHref } from "@/lib/logging-navigation";
+import { RouteGuard } from "@/components/route-guard";
 
 function formatLocalDate(value: Date) {
   const year = value.getFullYear();
@@ -46,7 +47,7 @@ function count(value: number | null | undefined) {
 
 export default function OperationsPage() {
   const { display: displayText } = useDisplayLocale();
-  return <Suspense fallback={<div className="mx-auto w-full max-w-6xl p-6 text-sm text-muted-foreground">{displayText("Loading farm overview…")}</div>}><OperationsPageContent /></Suspense>;
+  return <RouteGuard managerOnly><Suspense fallback={<div className="mx-auto w-full max-w-6xl p-6 text-sm text-muted-foreground">{displayText("Loading farm overview…")}</div>}><OperationsPageContent /></Suspense></RouteGuard>;
 }
 
 type OverviewFilters = {

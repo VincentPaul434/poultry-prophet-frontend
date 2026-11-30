@@ -7,6 +7,7 @@
 import axios, { AxiosError, type AxiosInstance, type AxiosRequestConfig, type InternalAxiosRequestConfig } from "axios";
 import { clearRefreshUncertain, getAuthRevision, getSessionScope, getToken, getStoredUser as getStoredIdentity, isAuthRequired, isRefreshUncertain, markAuthRequired, markRefreshUncertain, saveSession, type ClientAuthResponse } from "./auth-storage";
 import { AuthLockError, resetAbandonedLease, withIndexedDbAuthLock } from "./auth-lock";
+import { getBackgroundSession, setBackgroundSession } from "./offline-db";
 
 // Browser requests stay on this origin. The Next.js route handler forwards
 // them to the server-side API URL, keeping the upstream host out of the client
@@ -87,10 +88,23 @@ export async function withAuthLock<T>(operation: () => Promise<T>): Promise<T> {
   }
 }
 
+async function logoutIfCurrentLocked(revision: string | null, logout: () => Promise<unknown>) {
+  if (getAuthRevision() !== revision || getSessionScope()) return;
+  await logout();
+}
+
 export function logoutIfCurrent(revision: string | null, logout: () => Promise<unknown>) {
+  return withAuthLock(() => logoutIfCurrentLocked(revision, logout));
+}
+
+/** Fence the worker before clearing the local session and revoking its credential. */
+export function logoutWithBackgroundFence(scope: string | null, clear: () => void, logout: () => Promise<unknown>) {
   return withAuthLock(async () => {
-    if (getAuthRevision() !== revision || getSessionScope()) return;
-    await logout();
+    if (!scope || getSessionScope() !== scope) return;
+    await setBackgroundSession(null);
+    if (getSessionScope() !== scope) return;
+    clear();
+    await logoutIfCurrentLocked(getAuthRevision(), logout);
   });
 }
 
@@ -100,6 +114,18 @@ export async function refreshAccessToken() {
   if (!refreshPromise) {
     const rotate = async () => {
       if (getSessionScope() !== scope || isAuthRequired() || navigator.onLine === false) return null;
+      // A worker cannot see the page's uncertain-refresh flag. Fence it before
+      // a rotating request and restore only after an unambiguous result.
+      const background = await getBackgroundSession();
+      await setBackgroundSession(null);
+      const restoreBackground = async () => {
+        if (!background || getSessionScope() !== scope || isAuthRequired() || isRefreshUncertain()) return;
+        const identity = getStoredIdentity();
+        let sessionId: unknown;
+        try { sessionId = (JSON.parse(scope) as unknown[])[0]; } catch { return; }
+        if (sessionId !== background.sessionId || identity?.userId !== background.userId || identity.farmId !== background.farmId) return;
+        try { await setBackgroundSession(background); } catch { /* Fail closed; foreground sync remains available. */ }
+      };
       // Check only after acquiring the cross-tab lock: while another tab owns
       // it, refreshUncertain can describe an active request, not an orphan.
       // A flag left behind after that owner finishes must never be replayed.
@@ -120,13 +146,14 @@ export async function refreshAccessToken() {
           return null;
         }
         saveSession(response.data, true);
+        await restoreBackground();
         return response.data.token;
       } catch (error) {
         if (getSessionScope() !== scope) return null;
         // Only the same-origin proxy can confirm that no rotation was sent.
         // An ambiguous network failure must remain blocked to prevent replay.
-        if (axios.isAxiosError(error) && error.response?.headers?.["x-pp-refresh-not-started"] === "1") clearRefreshUncertain();
-        else if (axios.isAxiosError(error) && (error.response?.status === 400 || error.response?.status === 401)) markAuthRequired();
+        if (axios.isAxiosError(error) && error.response?.headers?.["x-pp-refresh-not-started"] === "1") { clearRefreshUncertain(); await restoreBackground(); }
+        else markAuthRequired();
         return null;
       }
     };
@@ -144,8 +171,17 @@ export async function refreshAccessToken() {
           || typeof navigator === "undefined" || typeof navigator.locks?.request !== "function") {
           throw error;
         }
-        if (!await resetAbandonedAuthLock()) throw error;
-        return withAuthLock(rotate);
+        // Keep the browser-wide lock from recovery through reacquisition. If
+        // another tab already recovered the lease, the normal IndexedDB claim
+        // below decides whether it is safe to proceed.
+        return navigator.locks.request("poultry-prophet-auth-refresh", async () => {
+          try { await resetAbandonedLease(); } catch { throw error; }
+          try { return await withIndexedDbAuthLock(rotate); }
+          catch (cause) {
+            if (cause instanceof AuthLockError) throw new AuthCoordinationError(cause.reason);
+            throw cause;
+          }
+        });
       }
     };
     refreshPromise = run().catch((error) => {
@@ -235,7 +271,15 @@ apiClient.interceptors.response.use(
           }
         }
 
-        markAuthRequired();
+        try {
+          await withAuthLock(async () => {
+            if (requestConfig?._sessionScope !== getSessionScope()) return;
+            await setBackgroundSession(null);
+            markAuthRequired();
+          });
+        } catch {
+          return Promise.reject(new ApiError("Could not safely pause background sync. Close other farm tabs and retry.", 503));
+        }
         return Promise.reject(new ApiError("Sign in again to sync your records.", 401));
       }
     }

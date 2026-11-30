@@ -345,6 +345,7 @@ export interface FarmInputLog {
   inventoryStatus?: "DEDUCTED" | "PENDING_STOCK_REVIEW" | "UNTRACKED" | "NOT_APPLICABLE" | "LEGACY" | null;
   affectedBirdCount?: number | null;
   pendingSync?: boolean;
+  syncStatus?: "PENDING" | "SYNCING" | "RETRY_WAIT" | "AUTH_REQUIRED" | "CONFLICT" | "REJECTED" | "ARCHIVED";
 }
 export interface FarmInputPageFilters {
   page: number;

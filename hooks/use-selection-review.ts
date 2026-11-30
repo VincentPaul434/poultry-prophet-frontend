@@ -23,9 +23,10 @@ export function useSelectionReviewPreview(
     queryKey: qk.batches.selectionReviewPreview(batchId, params),
     queryFn: async () => {
       try {
+        const startedAt = Date.now();
         const payload = await selectionReviewApi.preview(batchId, params);
         if (user?.farmId) {
-          try { await saveSelectionReviewSnapshot(user.userId, user.farmId, Number(batchId), payload, params, user.role); } catch { /* A full device must not block online reports. */ }
+          try { if ((await saveSelectionReviewSnapshot(user.userId, user.farmId, Number(batchId), payload, params, user.role, startedAt)) === false) return await getSelectionReviewSnapshot(user.userId, user.farmId, Number(batchId), params, user.role) ?? payload; } catch { /* A full device must not block online reports. */ }
         }
         return payload;
       } catch (error) {

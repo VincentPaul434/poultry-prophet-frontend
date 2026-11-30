@@ -10,11 +10,12 @@ import { useOfflineSync } from "@/lib/offline-sync-provider";
 import { useNetworkStatus } from "@/hooks/use-network-status";
 import { useLocale } from "@/components/locale-provider";
 import { refreshActiveFarmQueries } from "@/lib/live-refresh";
+import { refreshOfflineTasks } from "@/lib/task-snapshot-refresh";
 import { Button } from "@/components/ui/button";
 
 export function DataRefreshControl() {
   const client = useQueryClient();
-  const { authRequired } = useAuth();
+  const { authRequired, user } = useAuth();
   const { syncNow } = useOfflineSync();
   const online = useNetworkStatus();
   const { t } = useLocale();
@@ -28,7 +29,10 @@ export function DataRefreshControl() {
     setRefreshing(true);
     try {
       await syncNow();
-      if (getSessionScope() === scope) await refreshActiveFarmQueries(client);
+      if (getSessionScope() === scope) {
+        await refreshActiveFarmQueries(client);
+        if (user?.farmId && getSessionScope() === scope) await refreshOfflineTasks(user.userId, user.farmId);
+      }
     } catch {
       if (getSessionScope() === scope) toast.error(t("refresh.failed"));
     } finally {

@@ -95,3 +95,68 @@ test("a worker update prepares previously visited batch pages from the new build
     await new Promise<void>(resolve => server.close(() => resolve()));
   }
 });
+
+test("shell cleanup waits for other pages and preserves the offline outbox", async ({ context, page }) => {
+  const worker = readFileSync(join(process.cwd(), "public/sw.js"));
+  const server = createServer((request, response) => {
+    const path = new URL(request.url ?? "/", "http://localhost").pathname;
+    if (path === "/sw.js") { response.writeHead(200, { "Content-Type": "text/javascript" }); response.end(worker); return; }
+    if (path === "/icon.svg") { response.writeHead(200, { "Content-Type": "image/svg+xml" }); response.end('<svg xmlns="http://www.w3.org/2000/svg"/>'); return; }
+    response.writeHead(200, { "Content-Type": "text/html" });
+    response.end(`<h1>Fixture ${path}</h1>`);
+  });
+  await new Promise<void>((resolve, reject) => { server.once("error", reject); server.listen(0, "127.0.0.1", resolve); });
+  try {
+    const address = server.address();
+    if (!address || typeof address === "string") throw new Error("No local fixture port");
+    const origin = `http://127.0.0.1:${address.port}`;
+    await page.goto(`${origin}/start`);
+    await page.evaluate(async () => {
+      for (const name of ['poultry-prophet-shell-old-1', 'poultry-prophet-shell-old-2', 'poultry-prophet-shell-old-3', 'other-app']) {
+        await caches.open(name);
+      }
+      await new Promise<void>((resolve, reject) => {
+        const request = indexedDB.open('cleanup-fixture', 1);
+        request.onupgradeneeded = () => request.result.createObjectStore('outbox');
+        request.onerror = () => reject(request.error);
+        request.onsuccess = () => {
+          const db = request.result;
+          const transaction = db.transaction('outbox', 'readwrite');
+          transaction.objectStore('outbox').put('queued measurement', 'operation-1');
+          transaction.oncomplete = () => { db.close(); resolve(); };
+          transaction.onerror = () => reject(transaction.error);
+        };
+      });
+      await navigator.serviceWorker.register('/sw.js?version=cleanup');
+      await navigator.serviceWorker.ready;
+    });
+    await page.reload();
+    await expect.poll(() => page.evaluate(() => Boolean(navigator.serviceWorker.controller))).toBe(true);
+    const otherPage = await context.newPage();
+    await otherPage.goto(`${origin}/other-page`);
+    await page.evaluate(() => navigator.serviceWorker.controller?.postMessage({ type: 'RETIRE_OLD_SHELL_CACHES', version: 'cleanup' }));
+    await page.waitForTimeout(300);
+    expect(await page.evaluate(() => caches.has('poultry-prophet-shell-old-1'))).toBe(true);
+    await otherPage.close();
+    await page.evaluate(() => navigator.serviceWorker.controller?.postMessage({ type: 'RETIRE_OLD_SHELL_CACHES', version: 'cleanup' }));
+    await expect.poll(() => page.evaluate(() => caches.has('poultry-prophet-shell-old-1'))).toBe(false);
+    expect((await page.evaluate(() => caches.keys())).sort()).toEqual(['other-app', 'poultry-prophet-shell-cleanup', 'poultry-prophet-shell-old-3']);
+    await context.setOffline(true);
+    await page.reload();
+    await expect(page.getByRole('heading', { name: 'Fixture /start' })).toBeVisible();
+    const queued = await page.evaluate(() => new Promise((resolve, reject) => {
+      const request = indexedDB.open('cleanup-fixture');
+      request.onerror = () => reject(request.error);
+      request.onsuccess = () => {
+        const db = request.result;
+        const read = db.transaction('outbox', 'readonly').objectStore('outbox').get('operation-1');
+        read.onsuccess = () => { db.close(); resolve(read.result); };
+        read.onerror = () => reject(read.error);
+      };
+    }));
+    expect(queued).toBe('queued measurement');
+  } finally {
+    await context.setOffline(false);
+    await new Promise<void>(resolve => server.close(() => resolve()));
+  }
+});

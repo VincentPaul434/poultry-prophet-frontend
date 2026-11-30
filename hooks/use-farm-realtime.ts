@@ -4,6 +4,7 @@ import { useEffect } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useAuth } from "@/lib/auth-context";
 import { LIVE_REFRESH_INTERVAL, refreshActiveFarmQueries } from "@/lib/live-refresh";
+import { refreshOfflineTasks } from "@/lib/task-snapshot-refresh";
 
 /** One foreground refresh schedule for the authenticated app. */
 export function useFarmRealtime() {
@@ -17,6 +18,7 @@ export function useFarmRealtime() {
       if (!navigator.onLine || document.visibilityState !== "visible" || Date.now() - lastRefresh < 1_000) return;
       lastRefresh = Date.now();
       void refreshActiveFarmQueries(queryClient).catch(() => { /* The mounted query keeps its error/retry state. */ });
+      void refreshOfflineTasks(user.userId, user.farmId!).catch(() => { /* Keep the last working offline copy. */ });
     };
     const interval = window.setInterval(refresh, LIVE_REFRESH_INTERVAL);
     window.addEventListener("online", refresh);

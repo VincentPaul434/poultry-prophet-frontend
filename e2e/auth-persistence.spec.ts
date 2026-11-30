@@ -44,6 +44,38 @@ async function mockBackend(context: BrowserContext, onRefresh: (cookie: string) 
   });
 }
 
+test("offline sign-out removes the worker session fence and retains queued records", async ({ page, context, baseURL }) => {
+  if (!baseURL) throw new Error("baseURL required");
+  await mockBackend(context, async () => "rotated-cookie");
+  await seedSession(context, baseURL);
+  await page.goto("/settings");
+  await expect(page.getByRole("button", { name: "Open account menu" })).toBeVisible();
+  const monitor = await context.newPage();
+  await monitor.goto("/offline");
+  await context.setOffline(true);
+  await page.evaluate(async () => {
+    const db = await new Promise<IDBDatabase>((resolve, reject) => { const r = indexedDB.open("poultry-prophet-offline-v1"); r.onsuccess = () => resolve(r.result); r.onerror = () => reject(r.error); });
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(["syncMeta", "outbox"], "readwrite");
+      tx.objectStore("syncMeta").put({ key: "backgroundSession", value: { sessionId: "test-session", userId: 7, farmId: 1 } });
+      tx.objectStore("outbox").put({ operationId: "offline-logout-queued", schemaVersion: 1, entityType: "BATCH_EVENT", userId: 7, farmId: 1, batchId: 4, payload: {}, occurredAt: "2026-11-01T00:00:00Z", queuedAt: "2026-11-01T00:00:00Z", sequence: 1, status: "PENDING", attemptCount: 0 });
+      tx.oncomplete = () => resolve(); tx.onerror = () => reject(tx.error);
+    }); db.close();
+  });
+  await openAccountMenu(page);
+  await page.getByRole("menuitem", { name: "Sign out" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Sign out" }).click();
+  await expect.poll(() => monitor.evaluate(() => localStorage.getItem("pp_auth_session"))).toBeNull();
+  const state = await monitor.evaluate(async () => {
+    const db = await new Promise<IDBDatabase>((resolve, reject) => { const r = indexedDB.open("poultry-prophet-offline-v1"); r.onsuccess = () => resolve(r.result); r.onerror = () => reject(r.error); });
+    const tx = db.transaction(["syncMeta", "outbox"], "readonly");
+    const marker = await new Promise<unknown>(resolve => { const r = tx.objectStore("syncMeta").get("backgroundSession"); r.onsuccess = () => resolve(r.result); });
+    const queued = await new Promise<unknown>(resolve => { const r = tx.objectStore("outbox").get("offline-logout-queued"); r.onsuccess = () => resolve(r.result); });
+    db.close(); return { marker: !!marker, queued: !!queued };
+  });
+  expect(state).toEqual({ marker: false, queued: true });
+});
+
 async function seedAbandonedAuthLease(page: Page) {
   await page.evaluate(async () => {
     const db = await new Promise<IDBDatabase>((resolve, reject) => {
@@ -100,15 +132,22 @@ test("recovers an abandoned refresh lease without requiring another sign-in", as
   await mockBackend(context, async (cookie) => { seen.push(cookie); return "recovered-refresh"; });
   await context.addCookies([{ name: "pp_refresh", value: "first-refresh", domain: new URL(baseURL).hostname, path: "/api/backend", httpOnly: true, sameSite: "Strict" }]);
   await page.goto("/login");
+  // The guest-only form appears after auth hydration has finished. Seed the
+  // abandoned lease only then, so this page cannot start a real refresh while
+  // the fixture is replacing its lease.
+  await expect(page.locator('input[name="email"]')).toBeVisible();
+  await seedAbandonedAuthLease(page);
   await page.evaluate((cachedUser) => {
     localStorage.setItem("pp_auth_session", JSON.stringify({ sessionId: "test-session", user: cachedUser }));
   }, user);
-  await seedAbandonedAuthLease(page);
   await page.goto("/settings");
   await expect(page.getByRole("heading", { name: "Settings", exact: true, level: 1 })).toBeVisible();
   await expect.poll(() => seen.length).toBe(1);
   expect(seen).toEqual(["pp_refresh=first-refresh"]);
-  expect(await page.evaluate(() => JSON.parse(localStorage.getItem("pp_auth_session") ?? "null")?.authRequired)).not.toBe(true);
+  await expect.poll(() => page.evaluate(() => {
+    const session = JSON.parse(localStorage.getItem("pp_auth_session") ?? "null");
+    return session?.sessionId === "test-session" && !session.refreshUncertain && !session.authRequired;
+  })).toBe(true);
 });
 
 test("a second tab waits for the active credential refresh", async ({ page, context, baseURL }) => {
@@ -311,7 +350,7 @@ test("an ambiguous refresh failure is not replayed", async ({ page, context, bas
     return route.fulfill({ status: 502, json: { message: "The refresh outcome is unknown" } });
   });
   await page.goto("/settings");
-  await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem("pp_auth_session") ?? "null")?.refreshUncertain)).toBe(true);
+  await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem("pp_auth_session") ?? "null")?.authRequired)).toBe(true);
   await page.evaluate(() => window.dispatchEvent(new Event("online")));
   await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem("pp_auth_session") ?? "null")?.authRequired)).toBe(true);
   expect(refreshCalls).toBe(1);

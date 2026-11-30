@@ -2,6 +2,9 @@
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { recordApi } from "@/lib/api";
+import { shouldUseOfflineSnapshot } from "@/lib/api-client";
+import { useAuth } from "@/lib/auth-context";
+import { getBatchOverviewSnapshot } from "@/lib/offline-db";
 import { qk } from "@/lib/query-keys";
 import { useOfflineSync } from "@/lib/offline-sync-provider";
 import { newSecureUuid } from "@/lib/uuid";
@@ -9,9 +12,19 @@ import { todayIso } from "@/lib/format";
 import type { CreateRecordRequest } from "@/lib/types";
 
 export function useRecords(batchId: number | string, limit = 14, enabled = true) {
+  const { user } = useAuth();
   return useQuery({
+    networkMode: "always",
     queryKey: qk.batches.records(batchId, limit),
-    queryFn: () => recordApi.recent(batchId, limit),
+    queryFn: async () => {
+      try { return await recordApi.recent(batchId, limit); }
+      catch (error) {
+        if (!shouldUseOfflineSnapshot(error) || !user?.farmId) throw error;
+        const overview = await getBatchOverviewSnapshot(user.userId, user.farmId, Number(batchId));
+        if (!overview) throw error;
+        return overview.recentRecords.slice(0, limit);
+      }
+    },
     enabled: enabled && batchId != null && batchId !== "",
   });
 }

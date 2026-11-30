@@ -4,7 +4,7 @@ import { useLocale as useDisplayLocale } from "@/components/locale-provider";
 
 import { use, useState } from "react";
 import Link from "next/link";
-import { Activity, AlertTriangle, CalendarDays, ChevronLeft, ChevronRight, ClipboardList, FileText, Loader2, Package, X } from "lucide-react";
+import { Activity, AlertTriangle, CalendarDays, ChevronLeft, ChevronRight, ClipboardList, FileText, Loader2, Package } from "lucide-react";
 import { toast } from "sonner";
 import { useBatchOverview, useUpdateBatchDerbyDate } from "@/hooks/use-batches";
 import { useAcknowledgeAlert } from "@/hooks/use-analytics";
@@ -16,7 +16,9 @@ import { useAuth } from "@/lib/auth-context";
 import { useLocale } from "@/components/locale-provider";
 import { ApiError } from "@/lib/api-client";
 import { formatDate, formatDateTime } from "@/lib/format";
-import type { Alert, Batch, FarmInputLog, InputProductType, PageResponse, Severity } from "@/lib/types";
+import type { Alert, Batch, FarmInputLog, InputProductType, Severity } from "@/lib/types";
+import type { ProductHistoryPage } from "@/lib/offline-product-history";
+import { ProductSyncLabel } from "@/components/product-sync-label";
 import { cn } from "@/lib/utils";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -40,8 +42,7 @@ function daysElapsed(startDate: string) {
 }
 
 function BatchDetailNavigation() {
-  const { t } = useLocale();
-  return <div className="flex items-center justify-between gap-3"><PageBackLink destination="dashboard" /><Link href="/dashboard" className={cn(buttonVariants({ variant: "outline" }), "min-h-11 gap-2 rounded-xl")}><X className="size-4" aria-hidden="true" />{t("common.close")}</Link></div>;
+  return <PageBackLink destination="dashboard" />;
 }
 
 const severityConfig: Record<Severity, { label: string; cls: string }> = {
@@ -139,12 +140,13 @@ export default function BatchDetailPage({ params }: { params: Promise<{ batchId:
   const [productsOpen, setProductsOpen] = useState(false);
   const [productHistoryPage, setProductHistoryPage] = useState(0);
   const [productHistoryType, setProductHistoryType] = useState<"ALL" | InputProductType>("ALL");
-  const { data: recentInputPage, isLoading: recentInputsLoading } = useFarmInputPage({ page: 0, size: 4, batchId: Number(batchId) }, true);
-  const { data: productHistory, isLoading: productHistoryLoading } = useFarmInputPage(
+  const { data: recentInputPage, isLoading: recentInputsLoading, isError: recentInputsError } = useFarmInputPage({ page: 0, size: 4, batchId: Number(batchId) }, true);
+  const { data: productHistory, isLoading: productHistoryLoading, isError: productHistoryError } = useFarmInputPage(
     { page: productHistoryPage, size: 10, batchId: Number(batchId), productType: productHistoryType === "ALL" ? undefined : productHistoryType },
     productsOpen,
   );
-  const recentInputs = recentInputPage?.items ?? [];
+  const recentInputs = [...(recentInputPage?.pendingItems ?? []), ...(recentInputPage?.items ?? [])].slice(0, 4);
+  const hasPendingInputs = Boolean(recentInputPage?.pendingItems.length || recentInputPage?.items.some(input => input.pendingSync));
 
   if (isLoading) {
     return (
@@ -242,8 +244,7 @@ export default function BatchDetailPage({ params }: { params: Promise<{ batchId:
 
       {batch.status === "ARCHIVED" && <div role="status" className="flex items-start gap-2 rounded-2xl border border-warning-border bg-warning-muted px-4 py-3 text-sm text-warning-ink"><span className="mt-2 size-2 shrink-0 rounded-full bg-current" aria-hidden="true" /><p><strong>{displayText("Archived batch.")}</strong> {displayText("Records are read-only. Restore the batch before adding new logs, expenses, products, tasks, or selection sessions.")}</p></div>}
 
-      {/* Keep the schedule beside the batch identity. Managers can set it immediately;
-          handlers can see the next dated step before recording work. */}
+      {/* Managers and handlers can set a schedule and see the next dated step. */}
       <section className="rounded-3xl border bg-card p-4 shadow-sm sm:p-5"><VaccinationPlanCard batch={batch} canEditSchedule={batch.status !== "ARCHIVED"} canReviewLegacy={isManager} /></section>
       {isManager && <BatchExpenses batchId={batch.id} readOnly={batch.status === "ARCHIVED"} />}
 
@@ -289,20 +290,23 @@ export default function BatchDetailPage({ params }: { params: Promise<{ batchId:
             <div className="flex flex-col gap-3 border-b px-4 py-3.5 min-[420px]:flex-row min-[420px]:items-center min-[420px]:justify-between">
               <div className="flex min-w-0 items-center gap-2"><span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary"><Package className="size-4" /></span><h3 className="font-bold">{displayText("Products used")}</h3></div>
               <Button type="button" variant="outline" className="min-h-11 w-full shrink-0 rounded-xl px-3 text-sm font-semibold min-[420px]:w-auto" onClick={() => setProductsOpen(true)}>
-                {displayText("View all")}{recentInputPage?.totalItems != null ? ` (${recentInputPage.totalItems})` : ""}<ChevronRight className="size-3.5" />
+                {displayText("View all")}{recentInputPage?.historySource === "live" && !hasPendingInputs ? ` (${recentInputPage.totalItems})` : ""}<ChevronRight className="size-3.5" />
               </Button>
             </div>
+            {recentInputPage?.historySource !== "live" && recentInputPage && <p role="status" className="px-4 pt-3 text-xs text-muted-foreground">{t(recentInputPage.historySource === "recent" ? "inputs.historyRecentOffline" : "inputs.historyUnavailableOffline")}</p>}
             {recentInputsLoading ? (
               <div className="px-4 py-8 text-center text-xs text-muted-foreground">{displayText("Loading product history…")}</div>
+            ) : recentInputsError ? (
+              <p role="alert" className="px-4 py-5 text-sm text-destructive">{t("inputs.historyLoadError")}</p>
             ) : recentInputs.length > 0 ? (
               <div>
                 {recentInputs.map((input, index) => (
-                  <ProductHistoryRow key={input.id} input={input} isManager={isManager} first={index === 0} />
+                  <ProductHistoryRow key={input.operationId ?? input.id} input={input} isManager={isManager} first={index === 0} />
                 ))}
               </div>
-            ) : (
+            ) : recentInputPage?.historySource === "live" ? (
               <div className="m-4 rounded-2xl border border-dashed px-4 py-8 text-center text-xs text-muted-foreground">{displayText("No products yet.")}</div>
-            )}
+            ) : null}
           </section>
         </main>
 
@@ -317,6 +321,7 @@ export default function BatchDetailPage({ params }: { params: Promise<{ batchId:
         }}
         data={productHistory}
         isLoading={productHistoryLoading}
+        isError={productHistoryError}
         page={productHistoryPage}
         onPageChange={setProductHistoryPage}
         productType={productHistoryType}
@@ -332,8 +337,9 @@ export default function BatchDetailPage({ params }: { params: Promise<{ batchId:
 }
 
 function ProductHistoryRow({ input, isManager, first = false }: { input: FarmInputLog; isManager: boolean; first?: boolean }) {
+  const { t } = useLocale();
   const quantity = input.quantity == null ? "—" : `${input.quantity} ${input.unit ?? "unit"}`;
-  const cost = input.calculatedCost != null
+  const cost = input.pendingSync ? null : input.calculatedCost != null
     ? `₱${Number(input.calculatedCost).toLocaleString()}`
     : input.farmProductId ? "Cost unavailable" : null;
 
@@ -343,7 +349,7 @@ function ProductHistoryRow({ input, isManager, first = false }: { input: FarmInp
       <div className="min-w-0">
         <p className="truncate text-sm font-semibold">{input.brandName}</p>
         <p className="truncate text-xs capitalize text-muted-foreground">{input.productType.toLowerCase()} · {formatDateTime(input.recordedAt)}</p>
-        <p className={cn("truncate text-[11px]", input.pendingSync ? "font-medium text-warning-ink" : "text-muted-foreground")}>#{input.recordedBy}{input.pendingSync ? " · Waiting to sync" : " · Saved"}</p>
+        <p className={cn("truncate text-[11px]", input.pendingSync ? "font-medium text-warning-ink" : "text-muted-foreground")}>#{input.recordedBy} · {input.pendingSync ? <ProductSyncLabel status={input.syncStatus} /> : t("inputs.saved")}</p>
       </div>
       <div className="max-w-28 shrink-0 text-right"><p className="truncate text-sm font-bold tabular-nums" title={input.quantity == null ? "Amount not recorded" : quantity}>{quantity}</p>{isManager && cost && <p className="truncate text-[11px] text-muted-foreground" title={cost}>{cost}</p>}</div>
     </div>
@@ -355,6 +361,7 @@ function ProductHistorySheet({
   onOpenChange,
   data,
   isLoading,
+  isError,
   page,
   onPageChange,
   productType,
@@ -364,8 +371,9 @@ function ProductHistorySheet({
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  data: PageResponse<FarmInputLog> | undefined;
+  data: ProductHistoryPage | undefined;
   isLoading: boolean;
+  isError: boolean;
   page: number;
   onPageChange: (page: number) => void;
   productType: "ALL" | InputProductType;
@@ -374,12 +382,13 @@ function ProductHistorySheet({
   batchName: string;
 }) {
   const { display: displayText } = useDisplayLocale();
+  const { t } = useLocale();
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
       <SheetContent side="right" className="w-[min(94vw,34rem)] p-0">
         <SheetHeader className="border-b px-5 py-5 pr-12">
           <SheetTitle>{displayText("Products used")}</SheetTitle>
-          <SheetDescription>{batchName} {displayText("· complete product history")}</SheetDescription>
+          <SheetDescription>{batchName}{data?.historySource === "live" ? ` ${displayText("· complete product history")}` : ""}</SheetDescription>
         </SheetHeader>
         <div className="flex min-h-0 flex-1 flex-col gap-3 p-4">
           <NativeSelect aria-label={displayText("Filter products by type")} value={productType} onChange={(event) => onProductTypeChange(event.target.value as "ALL" | InputProductType)}>
@@ -392,8 +401,11 @@ function ProductHistorySheet({
           </NativeSelect>
           <div className="min-h-0 flex-1 space-y-2 overflow-y-auto pr-1">
             {isLoading && <p className="rounded-xl border border-dashed p-5 text-center text-sm text-muted-foreground">{displayText("Loading product history…")}</p>}
-            {!isLoading && data?.items.map((input, index) => <ProductHistoryRow key={input.id} input={input} isManager={isManager} first={index === 0} />)}
-            {!isLoading && (data?.items.length ?? 0) === 0 && <p className="rounded-xl border border-dashed p-5 text-center text-sm text-muted-foreground">{displayText("No products match this filter.")}</p>}
+            {!isLoading && isError && <p role="alert" className="p-3 text-sm text-destructive">{t("inputs.historyLoadError")}</p>}
+            {!isLoading && data?.historySource !== "live" && data && <p role="status" className="px-2 text-xs text-muted-foreground">{t(data.historySource === "recent" ? "inputs.historyRecentOffline" : "inputs.historyUnavailableOffline")}</p>}
+            {!isLoading && Boolean(data?.pendingItems.length) && <section aria-label={t("inputs.savedOnDevice")}><h4 className="px-2 text-xs font-semibold text-muted-foreground">{t("inputs.savedOnDevice")}</h4>{data?.pendingItems.map((input, index) => <ProductHistoryRow key={input.operationId ?? input.id} input={input} isManager={isManager} first={index === 0} />)}</section>}
+            {!isLoading && data?.items.map((input, index) => <ProductHistoryRow key={input.operationId ?? input.id} input={input} isManager={isManager} first={index === 0} />)}
+            {!isLoading && data?.historySource === "live" && data.items.length === 0 && data.pendingItems.length === 0 && <p className="rounded-xl border border-dashed p-5 text-center text-sm text-muted-foreground">{displayText("No products match this filter.")}</p>}
           </div>
           {!isLoading && data && data.totalPages > 1 && (
             <div className="flex shrink-0 items-center justify-between gap-2 border-t pt-3 text-xs text-muted-foreground">

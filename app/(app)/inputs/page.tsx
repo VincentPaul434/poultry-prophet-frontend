@@ -16,6 +16,7 @@ import { NativeSelect } from "@/components/ui/native-select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { InventoryManagerPanel } from "@/components/inventory-manager-panel";
 import { PageContainer, PageHeader } from "@/components/page-header";
+import { ProductSyncLabel } from "@/components/product-sync-label";
 
 const PRODUCT_TYPES: { value: InputProductType; label: string }[] = [
   { value: "FEED", label: "Feed" },
@@ -43,20 +44,21 @@ export default function InputsPage() {
 }
 
 function ManagerInputsPage() {
-  const { display: displayText } = useDisplayLocale();
+  const { display: displayText, t } = useDisplayLocale();
   const { data: batches } = useBatches();
   const [activeTab, setActiveTab] = useState<"inventory" | "history">("inventory");
   const [filterBatch, setFilterBatch] = useState("all");
   const [filterType, setFilterType] = useState<"ALL" | InputProductType>("ALL");
   const [historyPage, setHistoryPage] = useState(0);
-  const { data: logPage, isLoading } = useFarmInputPage({
+  const { data: logPage, isLoading, isError } = useFarmInputPage({
     page: historyPage,
     size: 20,
     batchId: filterBatch !== "all" && filterBatch !== "farm" ? Number(filterBatch) : undefined,
     farmWide: filterBatch === "farm",
     productType: filterType === "ALL" ? undefined : filterType,
   });
-  const logs = logPage?.items ?? [];
+  const logs = [...(logPage?.pendingItems ?? []), ...(logPage?.items ?? [])];
+  const hasPending = Boolean(logPage?.pendingItems.length || logPage?.items.some(log => log.pendingSync));
   const batchNames = useMemo(
     () => new Map((batches ?? []).map((batch) => [batch.id, batch.name])),
     [batches],
@@ -84,7 +86,7 @@ function ManagerInputsPage() {
           onClick={() => setActiveTab("history")}
           className="min-h-11 shrink-0 rounded-full px-4 text-sm font-semibold shadow-none aria-selected:border-primary aria-selected:bg-primary aria-selected:text-primary-foreground aria-selected:hover:bg-primary/90"
         >
-          {displayText("History")}{" "}{logPage ? `(${logPage.totalItems})` : ""}
+          {displayText("History")}{" "}{logPage?.historySource === "live" && !hasPending ? `(${logPage.totalItems})` : ""}
         </Button>
       </nav>
 
@@ -123,14 +125,16 @@ function ManagerInputsPage() {
           </div>
 
           {isLoading && <p className="text-sm text-muted-foreground">{displayText("Loading records…")}</p>}
+          {!isLoading && isError && <p role="alert" className="text-sm text-destructive">{t("inputs.historyLoadError")}</p>}
+          {!isLoading && logPage && logPage.historySource !== "live" && <p role="status" className="text-xs text-muted-foreground">{t(logPage.historySource === "recent" ? "inputs.historyRecentOffline" : "inputs.historyUnavailableOffline")}</p>}
           {!isLoading && logs.length > 0 && (
             <div className="space-y-3 md:hidden">
               {logs.map((log) => {
                 const typeLabel = PRODUCT_TYPES.find((item) => item.value === log.productType)?.label ?? log.productType;
-                return <article key={log.id} className="min-w-0 rounded-xl border bg-card p-4">
+                return <article key={log.operationId ?? log.id} className="min-w-0 rounded-xl border bg-card p-4">
                   <div className="flex items-start justify-between gap-3">
                     <div className="min-w-0"><h3 className="break-words font-semibold">{log.brandName}</h3>{log.productName && <p className="break-words text-sm text-muted-foreground">{log.productName}</p>}{log.purpose && <p className="break-words text-sm text-muted-foreground">{log.purpose}</p>}</div>
-                    <ProductHistoryStatus status={log.inventoryStatus} />
+                    <ProductHistoryStatus input={log} />
                   </div>
                   <dl className="mt-4 grid grid-cols-2 gap-x-4 gap-y-3 text-sm">
                     <div><dt className="text-xs text-muted-foreground">{displayText("Date")}</dt><dd>{new Date(log.recordedAt).toLocaleDateString()}</dd></div>
@@ -161,7 +165,7 @@ function ManagerInputsPage() {
                   {logs.map((log) => {
                     const typeLabel = PRODUCT_TYPES.find((item) => item.value === log.productType)?.label ?? log.productType;
                     return (
-                      <TableRow key={log.id}>
+                      <TableRow key={log.operationId ?? log.id}>
                         <TableCell>{new Date(log.recordedAt).toLocaleDateString()}</TableCell>
                         <TableCell className="min-w-52 whitespace-normal">
                           <p className="font-semibold">{log.brandName}</p>
@@ -176,7 +180,7 @@ function ManagerInputsPage() {
                         <TableCell className="text-right tabular-nums">
                           {log.calculatedCost != null ? `₱${Number(log.calculatedCost).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : <span className="text-muted-foreground">—</span>}
                         </TableCell>
-                        <TableCell className="text-right"><ProductHistoryStatus status={log.inventoryStatus} /></TableCell>
+                        <TableCell className="text-right"><ProductHistoryStatus input={log} /></TableCell>
                       </TableRow>
                     );
                   })}
@@ -185,7 +189,7 @@ function ManagerInputsPage() {
             </div>
           )}
 
-          {!isLoading && logs.length === 0 && (
+          {!isLoading && logPage?.historySource === "live" && logs.length === 0 && (
             <Card className="border-dashed shadow-none">
               <CardContent className="p-8 text-center text-sm text-muted-foreground">{displayText("No product records match this view.")}</CardContent>
             </Card>
@@ -211,8 +215,10 @@ function ManagerInputsPage() {
   );
 }
 
-function ProductHistoryStatus({ status }: { status: FarmInputLog["inventoryStatus"] }) {
+function ProductHistoryStatus({ input }: { input: FarmInputLog }) {
   const { display: displayText } = useDisplayLocale();
+  if (input.pendingSync) return <Badge variant="outline"><ProductSyncLabel status={input.syncStatus} /></Badge>;
+  const status = input.inventoryStatus;
   if (status === "DEDUCTED") return <Badge variant="secondary">{displayText("Stock deducted")}</Badge>;
   if (status === "PENDING_STOCK_REVIEW") return <Badge variant="secondary">{displayText("Needs review")}</Badge>;
   if (status === "UNTRACKED") return <Badge variant="outline">{displayText("Not tracked")}</Badge>;

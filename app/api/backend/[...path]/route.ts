@@ -145,6 +145,7 @@ async function proxy(request: NextRequest, { params }: RouteContext) {
   const relativePath = target.pathname.slice(apiBasePath.length);
   const category = relativePath.startsWith("auth/") ? "auth" : relativePath.startsWith("health") ? "health" : "api";
   const refresh = request.method === "POST" && relativePath === "auth/refresh";
+  const backgroundSync = request.method === "POST" && relativePath === "auth/background-sync";
   const login = request.method === "POST" && relativePath === "auth/login";
   const logout = request.method === "POST" && relativePath === "auth/logout";
   const changesCredentials =
@@ -152,6 +153,9 @@ async function proxy(request: NextRequest, { params }: RouteContext) {
       (/^auth\/(login|register|refresh|logout)$/.test(relativePath) ||
         /^invites\/[^/]+\/accept$/.test(relativePath))) ||
     (request.method === "PUT" && relativePath === "account/profile");
+  if (backgroundSync && !sameOrigin) {
+    return Response.json({ status: 403, error: "Forbidden", message: "Invalid request origin." }, { status: 403, headers: errorHeaders });
+  }
   if (changesCredentials) {
     if (!sameOrigin) {
       if (refresh) errorHeaders[REFRESH_NOT_STARTED] = "1";
@@ -170,7 +174,10 @@ async function proxy(request: NextRequest, { params }: RouteContext) {
 
   let timedOut = false;
   try {
-    const credential = refresh || logout ? refreshCookie(request) : null;
+    const credential = refresh || logout || backgroundSync ? refreshCookie(request) : null;
+    if (backgroundSync && !credential) {
+      return Response.json({ status: 401, error: "Unauthorized", message: "Sign in again." }, { status: 401, headers: errorHeaders });
+    }
     if (refresh && !credential) {
       return Response.json({ status: 401, error: "Unauthorized", message: "Sign in again." }, { status: 401, headers: errorHeaders });
     }
@@ -196,7 +203,15 @@ async function proxy(request: NextRequest, { params }: RouteContext) {
         );
       }
     }
-    const body = refresh || logout
+    let backgroundBody: string | undefined;
+    if (backgroundSync) {
+      let payload: unknown;
+      try { payload = await request.json(); } catch { return Response.json({ status: 400, error: "Bad Request", message: "Invalid request." }, { status: 400, headers: errorHeaders }); }
+      if (!payload || typeof payload !== "object" || Array.isArray(payload)) return Response.json({ status: 400, error: "Bad Request", message: "Invalid request." }, { status: 400, headers: errorHeaders });
+      headers.delete("authorization");
+      backgroundBody = JSON.stringify({ ...payload, refreshToken: credential });
+    }
+    const body = backgroundSync ? backgroundBody : refresh || logout
       ? JSON.stringify({ refreshToken: credential })
       :
       request.method === "GET" || request.method === "HEAD"
@@ -214,7 +229,7 @@ async function proxy(request: NextRequest, { params }: RouteContext) {
         headers,
         body,
         cache: "no-store",
-        redirect: "follow",
+        redirect: backgroundSync ? "manual" : "follow",
         signal: controller.signal,
       });
     } finally {

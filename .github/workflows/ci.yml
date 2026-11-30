@@ -32,3 +32,4 @@ jobs:
           pnpm exec playwright test e2e/products-manager.spec.ts --project=chromium --workers=1 --reporter=line --grep 'refreshes an expired access token'
           PLAYWRIGHT_BASE_URL=http://localhost:3000 pnpm exec playwright test e2e/auth.spec.ts e2e/alerts-signin-recovery.spec.ts e2e/offline-recovery-interrupted.spec.ts --project=mobile-chromium-360 --workers=1 --reporter=line
           pnpm exec playwright test e2e/record-batch-picker.spec.ts --project=mobile-chromium-360 --project=mobile-chromium-390 --workers=1 --reporter=line --grep 'keeps offline recording scoped|names recording fields|shows the reason a queued record'
+          PLAYWRIGHT_BASE_URL=http://localhost:3000 pnpm exec playwright test e2e/background-worker.spec.ts e2e/offline-cache-reconciliation.spec.ts e2e/offline-product-history.spec.ts e2e/operations-access.spec.ts e2e/task-deletion-offline.spec.ts --project=mobile-chromium-390 --workers=1 --reporter=line

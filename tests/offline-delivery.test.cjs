@@ -1,6 +1,22 @@
 /* eslint-disable @typescript-eslint/no-require-imports -- Node tests execute the client modules in an isolated CommonJS VM. */
 const test=require('node:test');const assert=require('node:assert/strict');
 const {loadProvider,record,response,ApiError}=require('./helpers/load-offline-provider.cjs');
+test('failed or superseded bootstrap is retried instead of throttled',async()=>{
+  for(const mode of ['fetch','save']) {
+    let saves=0;
+    const h=loadProvider([],response,{
+      bootstrap:async n=>{if(mode==='fetch'&&n===1)throw Error('offline');return {batches:[],dashboard:[],products:[]};},
+      saveBootstrap:async()=>{saves++;return mode==='save'&&saves===1?false:true;},
+    });
+    await h.sync();await h.sync();assert.equal(h.bootstrapCalls(),2,`${mode} failure should retry`);
+    await h.sync();assert.equal(h.bootstrapCalls(),2,'successful refresh should be throttled');
+  }
+});
+test('a server-acknowledged command remains queued if refreshing its offline snapshot fails',async()=>{
+  const old=record(1);const h=loadProvider([old],response,{failSnapshot:true});await h.sync();
+  assert.equal(h.rows()[0].operationId,old.operationId);assert.equal(h.rows()[0].status,'RETRY_WAIT');
+  assert.equal(h.rows()[0].lastErrorCode,'SNAPSHOT_PENDING');assert.equal(h.successfulSyncs(),0);
+});
 test('request validation failure isolates the bad head without trapping another batch',async()=>{
   const bad=record(1), following=record(2), good=record(3,8);
   const h=loadProvider([bad,following,good],async body=>{if(body.operations.some(o=>o.operationId===bad.operationId))throw new ApiError('Invalid payload',400);return response(body);});
@@ -76,7 +92,8 @@ test('cross-tab account switch stops subsequent singleton sends even with a stal
     h.switchSession(9,3);return response(body);
   });await h.sync();
   assert.equal(h.calls.filter(b=>b.operations.length===1).length,1);
-  assert.equal(h.rows()[0].operationId,b.operationId);assert.equal(h.rows()[0].status,'AUTH_REQUIRED');
+  assert.equal(h.rows().find(row=>row.operationId===a.operationId).status,'RETRY_WAIT');
+  assert.equal(h.rows().find(row=>row.operationId===b.operationId).status,'AUTH_REQUIRED');
 });
 
 

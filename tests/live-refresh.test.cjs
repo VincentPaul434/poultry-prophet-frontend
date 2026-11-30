@@ -56,6 +56,7 @@ test('one-minute timer pauses offline/hidden, resumes once on focus and cleans u
     react: { useEffect: fn => { effect = fn; } }, '@tanstack/react-query': { useQueryClient: () => ({}) },
     '@/lib/auth-context': { useAuth: () => ({ user: { userId: 1, farmId: 2 }, authRequired: false }) },
     '@/lib/live-refresh': { LIVE_REFRESH_INTERVAL: 60_000, refreshActiveFarmQueries: async () => { calls++; } },
+    '@/lib/task-snapshot-refresh': { refreshOfflineTasks: async () => {} },
   })[name] });
   exports.useFarmRealtime(); const cleanup = effect();
   globals.navigator.onLine = false; interval(); assert.equal(calls, 0);

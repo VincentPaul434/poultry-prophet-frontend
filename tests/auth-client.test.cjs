@@ -9,10 +9,13 @@ const data = new Map();
 global.window = { localStorage: { getItem: key => data.get(key) ?? null, setItem: (key, value) => data.set(key, value), removeItem: key => data.delete(key) }, location: { pathname: '/dashboard', href: '' } };
 const storage = require('../lib/auth-storage.ts');
 const authLock = require('../lib/auth-lock.ts');
+const offlineDb = require('../lib/offline-db.ts');
+offlineDb.getBackgroundSession = async () => null;
+offlineDb.setBackgroundSession = async () => {};
 const realLock = authLock.withIndexedDbAuthLock;
 let useRealLock = false;
 authLock.withIndexedDbAuthLock = (operation) => useRealLock ? realLock(operation) : operation();
-const { apiClient, refreshAccessToken, logoutIfCurrent, shouldUseOfflineSnapshot } = require('../lib/api-client.ts');
+const { apiClient, refreshAccessToken, logoutIfCurrent, logoutWithBackgroundFence, shouldUseOfflineSnapshot } = require('../lib/api-client.ts');
 const user = (id, farm, token) => ({ userId: id, farmId: farm, email: 'a@example.test', fullName: 'Test', role: 'MANAGER', token, refreshToken: `refresh-${token}`, refreshTokenExpiresAt: '2099-01-01' });
 Object.defineProperty(global, 'navigator', { configurable: true, value: { locks: { request: async (_name, fn) => fn() } } });
 
@@ -65,6 +68,51 @@ test('a delayed logout never revokes a later signed-in session', async () => {
   } finally { navigator.locks.request = oldRequest; }
 });
 
+test('sign-out fences the background session before clearing credentials or revoking the cookie', async () => {
+  data.clear(); storage.saveSession(user(1, 1, 'old'));
+  const db = require('../lib/offline-db.ts'); const old = db.setBackgroundSession;
+  const calls = [];
+  db.setBackgroundSession = async value => { assert.equal(value, null); calls.push('fence'); };
+  try {
+    await logoutWithBackgroundFence(storage.getSessionScope(), () => { calls.push('clear'); storage.clearSession(); }, async () => { calls.push('revoke'); });
+    assert.deepEqual(calls, ['fence', 'clear', 'revoke']);
+  } finally { db.setBackgroundSession = old; }
+});
+
+test('sign-out never proceeds if the device cannot persist the background fence', async () => {
+  data.clear(); storage.saveSession(user(1, 1, 'old'));
+  const db = require('../lib/offline-db.ts'); const old = db.setBackgroundSession;
+  let cleared = false, revoked = false;
+  db.setBackgroundSession = async () => { throw new Error('storage failed'); };
+  try {
+    await assert.rejects(logoutWithBackgroundFence(storage.getSessionScope(), () => { cleared = true; }, async () => { revoked = true; }), /storage failed/);
+    assert.equal(cleared, false); assert.equal(revoked, false); assert.ok(storage.getSessionScope());
+  } finally { db.setBackgroundSession = old; }
+});
+
+test('offline sign-out cannot be undone by an in-flight background registration', async () => {
+  data.clear(); storage.saveSession(user(1, 1, 'old'));
+  const oldSet = offlineDb.setBackgroundSession, oldRequest = navigator.locks.request, oldWorker = navigator.serviceWorker;
+  let releaseWrite, enteredWrite, marker = null, lock = Promise.resolve(), cleared = false;
+  const gate = new Promise(resolve => { releaseWrite = resolve; });
+  const entered = new Promise(resolve => { enteredWrite = resolve; });
+  offlineDb.setBackgroundSession = async value => { if (value) { enteredWrite(); await gate; } marker = value; };
+  navigator.locks.request = (_name, action) => { const run = lock.then(action); lock = run.catch(() => {}); return run; };
+  navigator.serviceWorker = { ready: Promise.resolve({ sync: { register: async () => {} } }) };
+  try {
+    const scope = storage.getSessionScope();
+    const registration = require('../lib/background-registration.ts').registerBackgroundSync(scope);
+    await entered;
+    const logout = logoutWithBackgroundFence(scope, () => { cleared = true; storage.clearSession(); }, async () => { throw new Error('offline'); }).catch(() => {});
+    await new Promise(resolve => setTimeout(resolve, 10));
+    releaseWrite();
+    await Promise.all([registration, logout]);
+    assert.equal(cleared, true);
+    assert.equal(storage.getSessionScope(), null);
+    assert.equal(marker, null, 'a completed sign-out must leave the worker fenced even if revocation was offline');
+  } finally { releaseWrite(); offlineDb.setBackgroundSession = oldSet; navigator.locks.request = oldRequest; navigator.serviceWorker = oldWorker; }
+});
+
 test('session storage contains no access or refresh credentials, and legacy secrets are purged', () => {
   data.clear();
   data.set('pp_auth_token', 'legacy-access');
@@ -83,10 +131,25 @@ test('an ambiguous refresh failure does not reuse a possibly rotated cookie', as
   axios.post = async () => { calls++; throw new axios.AxiosError('timeout'); };
   try {
     assert.equal(await refreshAccessToken(), null);
+    assert.equal(storage.isAuthRequired(), true, 'an ambiguous response must require sign-in immediately');
     assert.equal(await refreshAccessToken(), null);
     assert.equal(calls, 1);
     assert.ok(storage.getStoredUser());
   } finally { axios.post = originalPost; }
+});
+
+test('refresh fences background delivery before the rotating request', async () => {
+  data.clear(); storage.saveSession(user(1, 1, 'original'));
+  const oldPost = axios.post, oldGet = offlineDb.getBackgroundSession, oldSet = offlineDb.setBackgroundSession;
+  const sessionId = JSON.parse(data.get('pp_auth_session')).sessionId;
+  let scope = { sessionId, userId: 1, farmId: 1 }; const calls = [];
+  offlineDb.getBackgroundSession = async () => scope;
+  offlineDb.setBackgroundSession = async value => { calls.push(value ? 'enable' : 'fence'); scope = value; };
+  axios.post = async () => { calls.push('refresh'); assert.equal(scope, null); return { data: user(1, 1, 'renewed') }; };
+  try {
+    assert.equal(await refreshAccessToken(), 'renewed');
+    assert.deepEqual(calls, ['fence', 'refresh', 'enable']);
+  } finally { axios.post = oldPost; offlineDb.getBackgroundSession = oldGet; offlineDb.setBackgroundSession = oldSet; }
 });
 
 test('a confirmed not-started refresh can be retried after the backend becomes ready', async () => {
@@ -187,6 +250,28 @@ test('refresh recovers an abandoned lease when Web Locks prove the tab is gone',
     authLock.resetAbandonedLease = originalReset;
     navigator.locks = originalLocks;
     axios.post = originalPost;
+  }
+});
+
+test('refresh recovery proceeds if another tab already reset the abandoned lease', async () => {
+  data.clear(); storage.saveSession(user(1, 1, 'original'));
+  const oldLock = authLock.withIndexedDbAuthLock, oldReset = authLock.resetAbandonedLease;
+  const oldLocks = navigator.locks, oldPost = axios.post;
+  let calls = 0;
+  authLock.withIndexedDbAuthLock = async operation => {
+    if (calls++ === 0) throw new authLock.AuthLockError('abandoned');
+    return operation();
+  };
+  authLock.resetAbandonedLease = async () => false;
+  navigator.locks = { request: async (_name, options, callback) =>
+    (typeof options === 'function' ? options : callback)({ name: 'poultry-prophet-auth-refresh' }) };
+  axios.post = async () => ({ data: user(1, 1, 'recovered') });
+  try {
+    assert.equal(await refreshAccessToken(), 'recovered');
+    assert.equal(storage.isAuthRequired(), false);
+  } finally {
+    authLock.withIndexedDbAuthLock = oldLock; authLock.resetAbandonedLease = oldReset;
+    navigator.locks = oldLocks; axios.post = oldPost;
   }
 });
 

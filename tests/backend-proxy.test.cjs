@@ -25,6 +25,32 @@ function refreshRequest() {
   return req;
 }
 
+test('background command requires the exact origin and forwards only the cookie credential', async (t) => {
+  const original = process.env.BACKEND_API_URL;
+  process.env.BACKEND_API_URL = 'https://backend.invalid/api';
+  t.after(() => { if (original === undefined) delete process.env.BACKEND_API_URL; else process.env.BACKEND_API_URL = original; });
+  const calls = [];
+  t.mock.method(globalThis, 'fetch', async (url, options) => { calls.push({ url: String(url), ...options }); return Response.json({ status: 'APPLIED' }); });
+  const make = (origin) => {
+    const req = new Request('https://frontend.test/api/backend/auth/background-sync', {
+      method: 'POST', headers: { origin, host: 'frontend.test', cookie: 'pp_refresh=test-secret', 'content-type': 'application/json' },
+      body: JSON.stringify({ expectedUserId: 7, expectedFarmId: 12, operation: { operationId: 'example' }, refreshToken: 'attacker-value' }),
+    });
+    req.nextUrl = new URL(req.url); return req;
+  };
+  const ctx = { params: Promise.resolve({ path: ['auth', 'background-sync'] }) };
+  assert.equal((await route.POST(make('https://other.test'), ctx)).status, 403);
+  assert.equal(calls.length, 0);
+  assert.equal((await route.POST(make('https://frontend.test'), ctx)).status, 200);
+  assert.equal(calls.length, 1);
+  const sent = JSON.parse(calls[0].body);
+  assert.equal(sent.refreshToken, 'test-secret');
+  assert.equal(sent.expectedUserId, 7);
+  assert.equal(sent.expectedFarmId, 12);
+  assert.equal(calls[0].headers.get('cookie'), null);
+  assert.equal(calls[0].redirect, 'manual');
+});
+
 test('an unavailable backend does not receive sign-in credentials', async (t) => {
   const original = process.env.BACKEND_API_URL;
   process.env.BACKEND_API_URL = 'https://backend.invalid/api';
