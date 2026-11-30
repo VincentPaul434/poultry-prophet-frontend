@@ -126,6 +126,7 @@ export default function DashboardPage() {
         data-testid="dashboard-sticky-header"
         title={t("dashboard.pageTitle")}
         variant="ledger"
+        descriptionClassName="sm:mt-2"
         description={dashboardItems ? `${t("dashboard.activeBatches")}: ${activeBatchCount}` : t("dashboard.loadingBatches")}
         action={<CreateBatchDialog className="w-full sm:w-auto" />}
       />
@@ -240,7 +241,7 @@ export default function DashboardPage() {
             </Card>
           )}
           {needsAttention.length > 0 && <section aria-labelledby="needs-attention-heading" className="space-y-3 sm:space-y-4"><h2 id="needs-attention-heading" className="ledger-section-heading">{displayText("Needs attention")}</h2><div className="grid gap-4 sm:grid-cols-2">{needsAttention.map((item) => <BatchCard key={item.batch.id} item={item} isManager={isManager} />)}</div></section>}
-          {allGood.length > 0 && <section aria-labelledby="no-batch-alerts-heading" className="space-y-3 sm:space-y-4"><h2 id="no-batch-alerts-heading" className="ledger-section-heading">{displayText("No active alerts or count issues")}</h2><div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">{allGood.map((item) => <BatchCard key={item.batch.id} item={item} isManager={isManager} />)}</div></section>}
+          {allGood.length > 0 && <section aria-labelledby="no-batch-alerts-heading" className="space-y-3 sm:space-y-4"><h2 id="no-batch-alerts-heading" className="ledger-section-heading">{displayText("No active alerts or count issues")}</h2><div className={cn("grid gap-4", isManager ? "sm:grid-cols-[repeat(auto-fit,minmax(min(100%,18rem),1fr))]" : "sm:grid-cols-2 lg:grid-cols-3")}>{allGood.map((item) => <BatchCard key={item.batch.id} item={item} isManager={isManager} />)}</div></section>}
           {visibleCount < filteredBatches.length && (
             <div className="flex justify-center border-t pt-4">
               <Button

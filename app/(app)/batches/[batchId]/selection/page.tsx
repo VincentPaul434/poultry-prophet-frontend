@@ -324,7 +324,7 @@ function DeathMetric({ payload, rate, isSavedSnapshot }: { payload: SelectionRev
   const detail = rate === "—" ? "Rate unavailable" : `${population.totalDeaths} / ${population.initialPopulation} starting birds`;
 
   return <Dialog open={open} onOpenChange={setOpen}>
-    <DialogTrigger render={<button type="button" className="group min-w-0 cursor-pointer bg-card px-4 py-4 text-left transition-colors hover:bg-muted/70 active:bg-muted focus-visible:relative focus-visible:z-10 focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-inset focus-visible:ring-ring/70" />}>
+    <DialogTrigger render={<button type="button" className="group row-span-3 grid min-w-0 cursor-pointer grid-rows-subgrid content-start bg-card px-4 py-4 text-left transition-colors hover:bg-muted/70 active:bg-muted focus-visible:relative focus-visible:z-10 focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-inset focus-visible:ring-ring/70" />}>
       <span className="flex items-center justify-between gap-1 text-sm font-medium text-muted-foreground">{displayText("Recorded deaths")}<ChevronRight className="size-4 shrink-0" aria-hidden="true" /></span>
       <span className="mt-2 block break-words text-2xl font-bold tracking-tight tabular-nums">{rate}</span>
       <span className="mt-1 block break-words text-sm leading-5 text-muted-foreground">{detail}</span>
@@ -361,7 +361,7 @@ function DeathCategory({ title, count, notes, loading, unavailable, snapshotDeta
 
 
 function Metric({ label, value, detail, title, valueClassName }: { label: string; value: string; detail: string; title?: string; valueClassName?: string }) {
-  return <div className="min-w-0 bg-card px-4 py-4" title={title}>
+  return <div className="row-span-3 grid min-w-0 grid-rows-subgrid content-start bg-card px-4 py-4" title={title}>
     <p className="break-words text-sm font-medium text-muted-foreground">{label}</p>
     <p className={cn("mt-2 break-words text-2xl font-bold tracking-tight tabular-nums", valueClassName)}>{value}</p>
     <p className="mt-1 break-words text-sm leading-5 text-muted-foreground">{detail}</p>
@@ -465,14 +465,14 @@ function VaccinationChecklist({ plan, recordedVaccines, loading, error, isSavedS
   const attentionDetail = [overdueCount > 0 ? `${overdueCount} overdue` : null, dueTodayCount > 0 ? `${dueTodayCount} due today` : null, unavailable.length > 0 ? `${unavailable.length} skipped / cancelled` : null].filter(Boolean).join(" · ");
   const needsReview = attention.length > 0 || unavailable.length > 0;
 
-  return <div className="space-y-5">
+  return <div className="@container/vaccination space-y-5">
     {isSavedSnapshot && <div><p className="text-sm font-semibold">{displayText("Current vaccination schedule")}</p><p className="mt-1 text-xs leading-5 text-muted-foreground">{displayText("This live schedule is not included in the saved report. The list labels current schedule entries and vaccine product records saved in this report.")}</p></div>}
     {error && <p role="alert" className="rounded-xl border border-warning-border bg-warning-muted px-3 py-2 text-sm text-warning-ink">{displayText("Vaccination schedule unavailable. Try again when the connection is restored.")}</p>}
     {!error && scheduledPlan.length === 0 && <p className="text-sm text-muted-foreground">{displayText("No vaccination schedule recorded for this batch.")}</p>}
-    {scheduledPlan.length > 0 && <div aria-label={displayText("Vaccination status")} className="grid grid-cols-2 overflow-hidden rounded-xl border bg-border/70 sm:grid-cols-3">
+    {scheduledPlan.length > 0 && <div aria-label={displayText("Vaccination status")} className="grid grid-cols-2 overflow-hidden rounded-xl border bg-border/70 @min-[24rem]/vaccination:grid-cols-3">
       <VaccinationFact label={displayText("Completed")} value={`${completed.length} / ${scheduledPlan.length}`} detail="scheduled doses" valueClassName="text-primary" />
       <VaccinationFact label={needsReview ? "Needs review" : "Schedule"} value={needsReview ? String(attention.length + unavailable.length) : scheduled.length === 0 ? "Complete" : "On track"} detail={needsReview ? attentionDetail : scheduled.length === 0 ? "All doses recorded" : `${scheduled.length} upcoming`} valueClassName={needsReview ? "text-destructive" : "text-primary"} />
-      <VaccinationFact className="col-span-2 sm:col-span-1" label={displayText("Next scheduled")} value={nextScheduled ? `Day ${nextScheduled.ageDay}` : "—"} detail={nextScheduled ? formatDate(nextScheduled.dueDate) : "No upcoming dose"} />
+      <VaccinationFact className="col-span-2 @min-[24rem]/vaccination:col-span-1" label={displayText("Next scheduled")} value={nextScheduled ? `Day ${nextScheduled.ageDay}` : "—"} detail={nextScheduled ? formatDate(nextScheduled.dueDate) : "No upcoming dose"} />
     </div>}
 
     {(scheduledPlan.length > 0 || additionalVaccines.length > 0) && <Dialog>
