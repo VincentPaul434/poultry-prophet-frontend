@@ -39,6 +39,7 @@ export const qk = {
   batchComparison: (params?: Record<string, unknown>) => ["analytics", "batch-comparison", params ?? {}] as const,
   testLab: ["test-lab"] as const,
   // Farm-wide alert feed (notifications centre), distinct from per-batch alerts.
+  alerts: ["alerts"] as const,
   alertsFarmRoot: ["alerts", "farm"] as const,
   alertsFarm: (activeOnly?: boolean) => ["alerts", "farm", { activeOnly }] as const,
   alertsFarmPage: (params: Record<string, unknown>) => ["alerts", "farm-page", params] as const,

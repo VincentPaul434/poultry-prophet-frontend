@@ -356,7 +356,7 @@ export async function putOutboxOperation(operation: Omit<OutboxOperation, "seque
 }
 
 // The read and claims share one transaction, so tabs cannot claim the same head.
-export async function claimOutboxOperations(userId: number, farmId: number, owner: string, now: number, leaseMs: number) {
+export async function claimOutboxOperations(userId: number, farmId: number, owner: string, now: number, leaseMs: number, retryWaiting = false) {
   const db = await openDatabase();
   const tx = db.transaction([OUTBOX_STORE], "readwrite");
   const store = tx.objectStore(OUTBOX_STORE);
@@ -367,7 +367,7 @@ export async function claimOutboxOperations(userId: number, farmId: number, owne
     if (!heads.has(item.batchId)) heads.set(item.batchId, item);
   }
   const selected = [...heads.values()].filter((item) => item.status === "PENDING"
-    || (item.status === "RETRY_WAIT" && (!item.nextAttemptAt || Date.parse(item.nextAttemptAt) <= now))
+    || (item.status === "RETRY_WAIT" && (retryWaiting || !item.nextAttemptAt || Date.parse(item.nextAttemptAt) <= now))
     || (item.status === "SYNCING" && (!item.leaseUntil || item.leaseUntil <= now))).slice(0, 25);
   for (const item of selected) {
     item.status = "SYNCING";
@@ -773,9 +773,11 @@ export async function commitAcknowledgedOfflineSnapshot(
     await done;
     return false;
   }
-  // A scoped read cannot replace the farm-wide cache or carry forward a former role's data.
   const previous = scopedBatchIds !== undefined ? fieldRow?.data : undefined;
-  if (scopedBatchIds !== undefined && (!previous || previous.role !== data.role)) {
+  // A selection can be confirmed with its batch snapshot even before a full farm has been downloaded.
+  const selectionWithoutFarmCache = scopedBatchIds !== undefined && !previous && data.role === "MANAGER"
+    && operations.every(item => item.entityType === "SELECTION_SESSION" || item.entityType === "SELECTION_SESSION_UPDATE");
+  if (scopedBatchIds !== undefined && !selectionWithoutFarmCache && previous?.role !== data.role) {
     await done;
     return false;
   }
@@ -794,15 +796,17 @@ export async function commitAcknowledgedOfflineSnapshot(
   const savedAt = new Date().toISOString();
   const farmKey = `${first.userId}:${first.farmId}`;
   const scope = { userId: first.userId, farmId: first.farmId, savedAt };
-  tx.objectStore(FIELD_STORE).put({ key: farmKey, ...scope, data: workingSet });
+  if (!selectionWithoutFarmCache) {
+    tx.objectStore(FIELD_STORE).put({ key: farmKey, ...scope, data: workingSet });
+    tx.objectStore(DASHBOARD_STORE).put({ key: farmKey, ...scope, items: dashboard });
+  }
   tx.objectStore(PRODUCT_STORE).put({ key: farmKey, ...scope, products: data.products });
-  tx.objectStore(DASHBOARD_STORE).put({ key: farmKey, ...scope, items: dashboard });
   for (const batch of data.batches) tx.objectStore(SNAPSHOT_STORE).put({ key: `${farmKey}:${batch.id}`, ...scope, batch });
   for (const [batchId, overview] of Object.entries(data.overviews)) {
     tx.objectStore(OVERVIEW_STORE).put({ key: `${farmKey}:${batchId}`, ...scope, batchId: Number(batchId), overview });
   }
   for (const [batchId, events] of Object.entries(data.events)) {
-    const old = eventRows.find(row => sameScope(row) && row.batchId === Number(batchId));
+    const old = selectionWithoutFarmCache ? undefined : eventRows.find(row => sameScope(row) && row.batchId === Number(batchId));
     const merged = new Map((old?.events ?? []).map(event => [event.id, event]));
     for (const event of events) merged.set(event.id, event);
     const values = [...merged.values()].sort(compareBatchEvents).slice(0, 200);

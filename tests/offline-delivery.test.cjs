@@ -16,6 +16,38 @@ test('a server-acknowledged command remains queued if refreshing its offline sna
   const old=record(1);const h=loadProvider([old],response,{failSnapshot:true});await h.sync();
   assert.equal(h.rows()[0].operationId,old.operationId);assert.equal(h.rows()[0].status,'RETRY_WAIT');
   assert.equal(h.rows()[0].lastErrorCode,'SNAPSHOT_PENDING');assert.equal(h.successfulSyncs(),0);
+  assert.equal(h.snapshot().connection,'ONLINE');
+});
+test('manual sync retries a queued selection immediately while automatic sync respects the delay',async()=>{
+  const draft={...record(1,16),entityType:'SELECTION_SESSION',status:'RETRY_WAIT',
+    nextAttemptAt:new Date(Date.now()+120_000).toISOString()};
+  const h=loadProvider([draft],response);
+  await h.sync();assert.equal(h.calls.length,0);
+  await h.sync({retryWaiting:true});
+  assert.equal(h.calls.length,1);assert.equal(h.calls[0].operations[0].operationId,draft.operationId);
+  assert.equal(h.rows().length,0);assert.equal(h.successfulSyncs(),1);
+});
+test('manual retry retains a failed selection and waits before retrying it again',async()=>{
+  const draft={...record(1,16),entityType:'SELECTION_SESSION',status:'RETRY_WAIT',
+    nextAttemptAt:new Date(Date.now()+120_000).toISOString()};
+  const h=loadProvider([draft],async()=>{throw new ApiError('unavailable',503);});
+  await h.sync({retryWaiting:true});
+  assert.equal(h.calls.length,1);assert.equal(h.rows()[0].status,'RETRY_WAIT');
+  assert.equal(h.rows()[0].operationId,draft.operationId);
+});
+test('cold offline storage confirms a queued selection without requesting a whole-farm refresh',async()=>{
+  const draft={...record(1,16),entityType:'SELECTION_SESSION'};
+  const scopes=[];
+  const h=loadProvider([draft],response,{
+    bootstrap:async()=>{throw Error('Whole-farm bootstrap times out');},
+    reconcileSnapshot:async scoped=>{
+      scopes.push(scoped);
+      if(!scoped)throw Error('Whole-farm reconciliation times out');
+    },
+  });
+  await h.sync();
+  assert.deepEqual(scopes,[true]);assert.equal(h.bootstrapCalls(),0);
+  assert.equal(h.rows().length,0);assert.equal(h.successfulSyncs(),1);
 });
 test('request validation failure isolates the bad head without trapping another batch',async()=>{
   const bad=record(1), following=record(2), good=record(3,8);

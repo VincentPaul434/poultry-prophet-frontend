@@ -10,7 +10,7 @@ import { useState } from "react";
 import Link from "next/link";
 import { Bell, Check, ChevronLeft, ChevronRight, Loader2 } from "lucide-react";
 import { toast } from "sonner";
-import { useFarmAlertPage, useFarmAlertSummary, useAcknowledgeFarmAlert } from "@/hooks/use-analytics";
+import { useFarmAlertPage, useFarmAlertSummary, useAcknowledgeAlert } from "@/hooks/use-analytics";
 import { useIncubationAttention } from "@/hooks/use-incubation-attention";
 import { useBatches } from "@/hooks/use-batches";
 import { useAuth } from "@/lib/auth-context";
@@ -44,7 +44,7 @@ export default function AlertsPage() {
   const summary = useFarmAlertSummary(!authRequired);
   const incubationAttention = useIncubationAttention(!authRequired);
   const { data: batches } = useBatches({ enabled: !authRequired });
-  const acknowledgeAllMutation = useAcknowledgeFarmAlert();
+  const acknowledgeAllMutation = useAcknowledgeAlert();
 
   const batchName = (batchId: number) =>
     batches?.find((b) => b.id === batchId)?.name ?? `Batch #${batchId}`;
@@ -232,7 +232,7 @@ function AlertRow({
   onAcknowledged: () => void;
 }) {
   const { display: displayText } = useDisplayLocale();
-  const acknowledge = useAcknowledgeFarmAlert();
+  const acknowledge = useAcknowledgeAlert();
   const cfg = severityConfig[alert.severity];
 
   function ack() {

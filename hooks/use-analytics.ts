@@ -34,18 +34,17 @@ export function useAlerts(
   });
 }
 
-export function useAcknowledgeAlert(batchId: number | string) {
+export function useAcknowledgeAlert() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: ({ id, note }: { id: number; note?: string }) =>
       alertApi.acknowledge(id, note),
-    onSuccess: () => {
-      // Acknowledgement changes alert lists and the overview's active-alert set.
-      queryClient.invalidateQueries({ queryKey: qk.batches.overview(batchId) });
-      queryClient.invalidateQueries({ queryKey: qk.batches.alertsRoot(batchId) });
-      // Also refresh the farm-wide notifications feed.
-      queryClient.invalidateQueries({ queryKey: qk.alertsFarmRoot });
-    },
+    onSuccess: ({ batchId }) => Promise.all([
+      queryClient.invalidateQueries({ queryKey: qk.batches.dashboard() }),
+      queryClient.invalidateQueries({ queryKey: qk.batches.overview(batchId) }),
+      queryClient.invalidateQueries({ queryKey: qk.batches.alertsRoot(batchId) }),
+      queryClient.invalidateQueries({ queryKey: qk.alerts }),
+    ]),
   });
 }
 
@@ -68,19 +67,4 @@ export function useFarmAlertPage(params: { activeOnly: boolean; page: number; si
 
 export function useFarmAlertSummary(enabled = true) {
   return useQuery({ queryKey: qk.alertsFarmSummary, queryFn: () => alertApi.summary(), enabled, staleTime: 15_000 });
-}
-
-export function useAcknowledgeFarmAlert() {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: ({ id, note }: { id: number; note?: string }) =>
-      alertApi.acknowledge(id, note),
-    onSuccess: () => {
-      // Acknowledging from the centre affects the farm feed, every per-batch
-      // alert list, and batch overviews' active-alert sets.
-      queryClient.invalidateQueries({ queryKey: qk.alertsFarmRoot });
-      queryClient.invalidateQueries({ queryKey: qk.alertsFarmSummary });
-      queryClient.invalidateQueries({ queryKey: qk.batches.all });
-    },
-  });
 }
