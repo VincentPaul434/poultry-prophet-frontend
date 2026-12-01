@@ -7,7 +7,7 @@ import { Bell, Loader2, MoreHorizontal, PackagePlus, Plus, Save } from "lucide-r
 import { toast } from "sonner";
 import { todayIso } from "@/lib/format";
 import { useAdjustInventory, useCreateFarmProduct, useFarmProducts, usePendingInventoryReview, useRetryPendingInventory, useSetReorderLevel, useStockInProduct } from "@/hooks/use-operations";
-import type { CreateFarmProductRequest, InputProductType, InventoryAdjustmentRequest, StockInRequest } from "@/lib/types";
+import type { CreateFarmProductRequest, FarmProduct, InputProductType, InventoryAdjustmentRequest, StockInRequest } from "@/lib/types";
 import { ManagerIntentRecovery, useManagerIntentRecovery } from "@/components/manager-intent-recovery";
 import { StockConfirmationNotice } from "@/components/stock-confirmation-notice";
 import { Badge } from "@/components/ui/badge";
@@ -25,7 +25,7 @@ const TYPES: Array<{ value: InputProductType; label: string }> = [
   { value: "MEDICINE", label: "Medicine" }, { value: "VACCINE", label: "Vaccine" }, { value: "OTHER", label: "Other" },
 ];
 
-export function InventoryManagerPanel() {
+export function InventoryManagerPanel({ onViewStockHistory }: { onViewStockHistory: (productId: number) => void }) {
   const { display: displayText } = useDisplayLocale();
   const { data: products, isLoading, isError } = useFarmProducts(true);
   const createProduct = useCreateFarmProduct();
@@ -53,13 +53,14 @@ export function InventoryManagerPanel() {
   const [opening, setOpening] = useState("");
   const [openingCost, setOpeningCost] = useState("");
   const [selectedId, setSelectedId] = useState<number | null>(null);
+  const [createdProduct, setCreatedProduct] = useState<FarmProduct | null>(null);
   const [stockQuantity, setStockQuantity] = useState("");
   const [stockUnitCost, setStockUnitCost] = useState("");
   const [freeOfCharge, setFreeOfCharge] = useState(false);
   const [stockError, setStockError] = useState("");
 
   const activeProducts = useMemo(() => (products ?? []).filter((item) => item.active), [products]);
-  const selectedProduct = useMemo(() => activeProducts.find((item) => item.id === selectedId) ?? null, [activeProducts, selectedId]);
+  const selectedProduct = activeProducts.find((item) => item.id === selectedId) ?? (createdProduct?.id === selectedId ? createdProduct : null);
   const reminderProduct = useMemo(() => activeProducts.find((item) => item.id === reminderProductId) ?? null, [activeProducts, reminderProductId]);
   const purchaseQuantity = Number(stockQuantity);
   const purchaseUnitCost = Number(stockUnitCost);
@@ -73,9 +74,12 @@ export function InventoryManagerPanel() {
       : null;
   const blockedByUnvaluedStock = Boolean(selectedProduct && Number(selectedProduct.stockOnHand) > 0 && selectedProduct.averageUnitCost == null);
 
-  async function submitProduct(event: React.FormEvent) {
+  async function submitProduct(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!brand.trim() || !unit.trim()) return;
+    const submitter = (event.nativeEvent as SubmitEvent).submitter;
+    const enterPurchase = submitter?.getAttribute("value") === "purchase";
+    if (enterPurchase && Number(opening) > 0) return;
     if (!productRecovery.ready || productRecovery.intents.length > 0) { setProductError(displayText("Review the previous request before saving another.")); return; }
     if (opening && Number(opening) > 0 && !openingCost) {
       toast.error(`Enter the opening price per ${unit.trim().toLowerCase()}.`);
@@ -83,9 +87,13 @@ export function InventoryManagerPanel() {
     }
     setProductError("");
     try {
-      await createProduct.mutateAsync({ productType: type, brandName: brand.trim(), productName: name.trim() || null, packageDescription: packageDescription.trim() || null, stockUnit: unit.trim().toLowerCase(), openingQuantity: opening ? Number(opening) : 0, openingUnitCost: openingCost ? Number(openingCost) : null, reorderLevel: openingReorder === "" ? null : Number(openingReorder), allowFractionalQuantity: allowFractional });
+      const savedProduct = await createProduct.mutateAsync({ productType: type, brandName: brand.trim(), productName: name.trim() || null, packageDescription: packageDescription.trim() || null, stockUnit: unit.trim().toLowerCase(), openingQuantity: opening ? Number(opening) : 0, openingUnitCost: enterPurchase || !openingCost ? null : Number(openingCost), reorderLevel: openingReorder === "" ? null : Number(openingReorder), allowFractionalQuantity: allowFractional });
       toast.success("Product added to the farm list.");
       setBrand(""); setName(""); setPackageDescription(""); setOpening(""); setOpeningCost(""); setOpeningReorder(""); setAllowFractional(true); setShowCreate(false);
+      if (enterPurchase) {
+        setCreatedProduct(savedProduct);
+        openStockDialog(savedProduct.id);
+      }
     } catch { setProductError(displayText("The request may have been saved. Close this window and retry the original details.")); }
   }
 
@@ -96,7 +104,9 @@ export function InventoryManagerPanel() {
     setStockError("");
     try {
       await stockIn.mutateAsync({ productId: selectedId, body: { quantity: purchaseQuantity, purchaseUnitCost: freeOfCharge ? 0 : purchaseUnitCost, freeOfCharge, stockDate: todayIso() } });
-      toast.success("Stock updated.");
+      toast.success(displayText("Stock updated."), {
+        action: { label: displayText("View stock history"), onClick: () => onViewStockHistory(selectedId) },
+      });
       setStockQuantity(""); setStockUnitCost(""); setFreeOfCharge(false); setShowStock(false);
     } catch { setStockError(displayText("The request may have been saved. Close this window and retry the original details.")); }
   }
@@ -130,6 +140,9 @@ export function InventoryManagerPanel() {
         <DropdownMenuItem className="min-h-11" onClick={() => openStockDialog(item.id)}>
           <Plus className="size-4" aria-hidden="true" />
           {displayText("Add stock")}
+        </DropdownMenuItem>
+        <DropdownMenuItem className="min-h-11" onClick={() => onViewStockHistory(item.id)}>
+          {displayText("View stock history")}
         </DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>;
@@ -182,11 +195,13 @@ export function InventoryManagerPanel() {
               <div className="space-y-1.5"><Label htmlFor="product-package">{displayText("Package description")}{" "}<span className="font-normal text-muted-foreground">{displayText("(optional)")}</span></Label><Input id="product-package" value={packageDescription} onChange={(event) => setPackageDescription(event.target.value)} placeholder={displayText("100 sachets per box")} /></div>
               <div className="space-y-1.5 sm:col-span-2"><Label htmlFor="product-opening-cost" className="block leading-normal">{displayText("Opening price per")}{" "}{unit.trim() || "unit"} <span className="font-normal text-muted-foreground">{displayText("(required when starting stock is added)")}</span></Label><Input id="product-opening-cost" type="number" min="0" step="0.000001" value={openingCost} onChange={(event) => setOpeningCost(event.target.value)} placeholder="₱0.00" /></div>
             </div>
+            <p className="text-sm text-muted-foreground">{displayText("Starting stock is inventory already on hand. To post a cash purchase to Finance, leave starting stock blank and choose Save and record purchase.")}</p>
             {productError && <p role="alert" className="text-sm text-destructive">{productError}</p>}
           </form>
           <DialogFooter>
             <Button type="button" variant="outline" onClick={() => setShowCreate(false)}>{displayText("Cancel")}</Button>
             <Button type="submit" form="add-product-form" disabled={createProduct.isPending || !productRecovery.ready || productRecovery.intents.length > 0}>{createProduct.isPending ? <Loader2 className="animate-spin" /> : <Save className="size-4" />} {displayText("Save product")}</Button>
+            <Button type="submit" variant="outline" form="add-product-form" value="purchase" disabled={Number(opening) > 0 || createProduct.isPending || !productRecovery.ready || productRecovery.intents.length > 0}>{displayText("Save and record purchase")}</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
@@ -194,7 +209,7 @@ export function InventoryManagerPanel() {
         <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-md">
           <DialogHeader>
             <DialogTitle>{displayText("Add stock")}</DialogTitle>
-            <DialogDescription>{selectedProduct ? `${selectedProduct.brandName} · ${Number(selectedProduct.stockOnHand).toLocaleString()} ${selectedProduct.stockUnit} on hand` : "Record a purchase for this product."}</DialogDescription>
+            <DialogDescription>{selectedProduct ? `${selectedProduct.brandName} · ${Number(selectedProduct.stockOnHand).toLocaleString()} ${selectedProduct.stockUnit} on hand` : displayText("Record a purchase for this product.")}</DialogDescription>
           </DialogHeader>
           <form id="add-stock-form" onSubmit={(event) => void submitStock(event)} className="space-y-4">
             <div className="grid gap-3 sm:grid-cols-2">
@@ -203,6 +218,7 @@ export function InventoryManagerPanel() {
             </div>
             <div className="rounded-lg bg-muted/40 px-3 py-2 text-xs"><div className="grid grid-cols-2 gap-x-4 gap-y-1"><span>{displayText("Purchase total")}</span><strong className="text-right tabular-nums">{purchaseTotal == null ? "₱0.00" : `₱${purchaseTotal.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}</strong><span>{displayText("Stock after")}</span><strong className="text-right tabular-nums">{stockAfterPurchase == null || !selectedProduct ? `0 ${selectedProduct?.stockUnit ?? "unit"}` : `${stockAfterPurchase.toLocaleString()} ${selectedProduct.stockUnit}`}</strong><span>{displayText("New average")}</span><strong className="text-right tabular-nums">{newAverageCost == null ? `₱0.00 / ${selectedProduct?.stockUnit ?? "unit"}` : `₱${newAverageCost.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 4 })} / ${selectedProduct?.stockUnit}`}</strong></div></div>
             <Label className="flex items-center gap-2"><Checkbox checked={freeOfCharge} onCheckedChange={setFreeOfCharge} /> {displayText("Free or donated stock (no cash expense)")}</Label>
+            {!freeOfCharge && <p className="text-xs text-muted-foreground">{displayText("Paid purchases appear under General farm records in Finance.")}</p>}
             {blockedByUnvaluedStock && <p role="alert" className="text-xs text-warning-ink">{displayText("Existing stock has no recorded unit cost. Set its opening cost or reconcile the old balance before adding more stock.")}</p>}
             {stockError && <p role="alert" className="text-sm text-destructive">{stockError}</p>}
           </form>

@@ -324,7 +324,7 @@ function FinancePageContent() {
       />
 
       {filters.view === "report" ? (
-        <FinanceReport analytics={financeAnalytics} isLoading={isAnalyticsLoading} selectedBatchName={selectedBatchId == null ? "All farm records" : batchNames.get(selectedBatchId) ?? `Batch ${selectedBatchId}`} />
+        <FinanceReport analytics={financeAnalytics} isLoading={isAnalyticsLoading} selectedBatchName={farmWide ? t("finance.generalFarmRecords") : selectedBatchId == null ? displayText("All farm records") : batchNames.get(selectedBatchId) ?? `Batch ${selectedBatchId}`} />
       ) : (
         <section data-testid="finance-transaction-panel" className="min-w-0 space-y-5">
           <div className="flex flex-wrap items-end justify-between gap-2">
@@ -338,7 +338,7 @@ function FinancePageContent() {
               {visibleTransactions.map((transaction) => (
                 <div key={transaction.id} className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] gap-2 px-4 py-4 sm:px-5 md:grid-cols-[8rem_minmax(0,1fr)_9rem_8rem] md:items-center md:gap-4">
                   <p className="order-2 col-span-2 text-xs text-muted-foreground md:order-none md:col-span-1 md:text-sm">{transaction.transactionDate}</p>
-                  <div className="min-w-0"><p className="truncate font-medium">{transaction.category}{transaction.description?.trimStart().toUpperCase().startsWith("DEMO / TEST DATA;") && <Badge variant="secondary" className="ml-2">{displayText("Demo")}</Badge>}</p><p className="truncate text-xs text-muted-foreground">{transaction.description || (transaction.sourceType === "SALE_EVENT" ? "Linked sale event" : transaction.type === "INCOME" ? "Income" : "Expense")}{transaction.status === "VOIDED" ? " · Voided" : ""}</p></div>
+                  <div className="min-w-0"><p className="truncate font-medium">{transaction.category}{transaction.description?.trimStart().toUpperCase().startsWith("DEMO / TEST DATA;") && <Badge variant="secondary" className="ml-2">{displayText("Demo")}</Badge>}</p><p className="truncate text-xs text-muted-foreground">{transaction.description || displayText(transaction.sourceType === "INVENTORY_PURCHASE" ? "Inventory purchase" : transaction.sourceType === "SALE_EVENT" ? "Linked sale event" : transaction.type === "INCOME" ? "Income" : "Expense")}{transaction.status === "VOIDED" ? " · Voided" : ""}</p></div>
                   <p className="hidden truncate text-sm text-muted-foreground md:block">{transaction.batchId == null ? t("finance.generalFarmRecords") : batchNames.get(transaction.batchId) ?? `Batch ${transaction.batchId}`}</p>
                   <p className={`text-right font-semibold tabular-nums ${transaction.type === "EXPENSE" ? "text-foreground" : "text-primary"}`}>{transaction.type === "EXPENSE" ? "−" : "+"}{formatMoney(transaction.amount, transaction.currency)}</p>
                 </div>

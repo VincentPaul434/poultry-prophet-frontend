@@ -223,3 +223,81 @@ test("manager sets a low-stock threshold for an existing product", async ({ page
   await dialog.getByRole("button", { name: "Save reminder" }).click();
   await expect.poll(() => sent).toEqual({ reorderLevel: 5 });
 });
+
+test("shows paid stock additions and opening balances in stock history", async ({ page }) => {
+  await mockManagerBackend(page);
+  await page.route("**/api/backend/inventory/products?*", (route) => route.fulfill({ json: [
+    { id: 29, brandName: "Fixture vaccine", productType: "VACCINE", stockUnit: "vial", stockOnHand: 8, active: true },
+    { id: 30, brandName: "Fixture syringes", productType: "OTHER", stockUnit: "pc", stockOnHand: 50, active: true },
+  ] }));
+  const purchase = { id: 87, farmProductId: 29, movementType: "STOCK_IN", quantityDelta: 5, balanceAfter: 8, occurredAt: "2026-12-01T00:00:00Z", financialTransactionId: 33, calculatedTotal: 1100 };
+  const opening = { id: 86, farmProductId: 30, movementType: "OPENING_BALANCE", quantityDelta: 50, balanceAfter: 50, occurredAt: "2026-12-01T04:28:15Z", financialTransactionId: null, calculatedTotal: 250 };
+  await page.route("**/api/backend/inventory/movements/page?*", (route) => {
+    const product = new URL(route.request().url()).searchParams.get("productId");
+    const items = [purchase, opening].filter(row => !product || String(row.farmProductId) === product);
+    return route.fulfill({ json: { items, page: 0, size: 20, totalItems: items.length, totalPages: 1, hasPrevious: false, hasNext: false } });
+  });
+  await page.route("**/api/backend/financial-transactions/page?*", (route) => {
+    const params = new URL(route.request().url()).searchParams;
+    expect(params.get("sourceType")).toBe("INVENTORY_PURCHASE");
+    expect(params.get("farmWide")).toBe("true");
+    expect(params.get("start")).toBe("2026-12-01");
+    expect(params.get("end")).toBe("2026-12-01");
+    return route.fulfill({ json: { items: [{ id: 33, category: "VACCINE", sourceType: "INVENTORY_PURCHASE", type: "EXPENSE", amount: 1100, currency: "PHP", transactionDate: "2026-12-01" }], page: 0, size: 10, totalItems: 1, totalPages: 1, hasPrevious: false, hasNext: false } });
+  });
+  await page.goto("/inputs");
+  await page.getByRole("tab", { name: /^History/ }).click();
+  await page.getByRole("button", { name: "Stock movements", exact: true }).click();
+  const history = page.getByRole("region", { name: "Stock movement history" });
+  const vaccine = history.getByRole("listitem").filter({ hasText: "Fixture vaccine" });
+  await expect(vaccine).toContainText("5 vial");
+  await expect(vaccine).toContainText("₱1,100.00");
+  await expect(vaccine.getByRole("link", { name: "View cash purchase" })).toHaveAttribute("href", /\/finance\?.*source=INVENTORY_PURCHASE/);
+  const syringes = history.getByRole("listitem").filter({ hasText: "Fixture syringes" });
+  await expect(syringes).toContainText("Opening balance");
+  await expect(syringes).toContainText("₱250.00");
+  await expect(syringes.getByRole("link", { name: "View cash purchase" })).toHaveCount(0);
+  await history.getByRole("combobox", { name: "Filter stock movements by product" }).selectOption("29");
+  await expect(vaccine).toBeVisible();
+  await expect(syringes).toHaveCount(0);
+  await vaccine.getByRole("link", { name: "View cash purchase" }).click();
+  const transactions = page.getByTestId("finance-transaction-list");
+  await expect(transactions.getByText("Inventory purchase", { exact: true })).toBeVisible();
+  await expect(transactions).toContainText("−₱1,100");
+});
+
+test("a new product can continue to purchase without an opening balance", async ({ page }) => {
+  await mockManagerBackend(page);
+  let created: Record<string, unknown> | null = null;
+  let submittedStock: Record<string, unknown> | null = null;
+  const product = { id: 30, brandName: "Fixture syringes", productType: "OTHER", stockUnit: "pc", stockOnHand: 0, averageUnitCost: null, active: true, allowFractionalQuantity: false };
+  await page.route("**/api/backend/inventory/products**", (route) => {
+    if (route.request().url().endsWith("/stock-ins")) {
+      submittedStock = route.request().postDataJSON();
+      return route.fulfill({ json: { id: 88, farmProductId: 30, financialTransactionId: 34, occurredAt: "2026-12-01T00:00:00Z" } });
+    }
+    if (route.request().method() === "POST") {
+      created = route.request().postDataJSON();
+      return route.fulfill({ status: 201, json: product });
+    }
+    return route.fulfill({ json: created ? [product] : [] });
+  });
+  await page.goto("/inputs");
+  await page.getByRole("button", { name: "Add product", exact: true }).click();
+  const create = page.getByRole("dialog", { name: "Add farm product" });
+  await create.getByLabel("Product / brand").fill("Fixture syringes");
+  await create.getByLabel("Inventory unit").fill("pc");
+  await create.getByLabel(/Starting stock/).fill("50");
+  const continueButton = create.getByRole("button", { name: "Save and record purchase" });
+  await expect(continueButton).toBeDisabled();
+  await create.getByLabel(/Starting stock/).clear();
+  await continueButton.click();
+  const stock = page.getByRole("dialog", { name: "Add stock" });
+  await expect(stock.getByText(/Fixture syringes/)).toBeVisible();
+  expect(created).toMatchObject({ openingQuantity: 0, openingUnitCost: null });
+  await stock.getByLabel("Quantity purchased").fill("50");
+  await stock.getByLabel("Price per pc").fill("5");
+  await stock.getByRole("button", { name: "Record purchase" }).click();
+  await expect(stock).toBeHidden();
+  expect(submittedStock).toMatchObject({ quantity: 50, purchaseUnitCost: 5, freeOfCharge: false });
+});
