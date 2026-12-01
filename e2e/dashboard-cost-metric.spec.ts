@@ -102,7 +102,8 @@ test.describe("Manager batch card metrics", () => {
     await expect(card.getByText("3", { exact: true })).toBeVisible();
     await expect(card.getByText(costLabel, { exact: true })).toHaveCount(0);
     await expect(card.getByText("₱12,450", { exact: true })).toHaveCount(0);
-    await expect(card.getByRole("group")).toHaveCount(2);
+    await expect(card.getByRole("group")).toHaveCount(1);
+    await expect(card.locator('a[href*="/tasks?batch="]')).toBeVisible();
     const dimensions = await page.evaluate(() => ({ documentWidth: document.documentElement.scrollWidth, viewportWidth: window.innerWidth }));
     expect(dimensions.documentWidth).toBeLessThanOrEqual(dimensions.viewportWidth + 1);
   });

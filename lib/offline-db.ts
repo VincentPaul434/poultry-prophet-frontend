@@ -563,6 +563,26 @@ export async function archiveUnverifiableSchedule(operationId: string, userId: n
   emitChanged();
 }
 
+/** A farm-scoped rejection may mean the batch was deleted or is no longer accessible. */
+export function canArchiveUnavailableBatchRecord(item: OutboxOperation) {
+  return item.status === "REJECTED" && Number.isSafeInteger(item.batchId) && item.batchId > 0
+    && item.lastErrorMessage === `Batch ${item.batchId} not found`;
+}
+
+export async function archiveUnavailableBatchRecord(operationId: string, userId: number, farmId: number) {
+  const db = await openDatabase();
+  const tx = db.transaction([OUTBOX_STORE], "readwrite");
+  const store = tx.objectStore(OUTBOX_STORE);
+  const existing = await requestResult(store.get(operationId)) as OutboxOperation | undefined;
+  if (!existing || existing.userId !== userId || existing.farmId !== farmId || !canArchiveUnavailableBatchRecord(existing)) {
+    await transactionDone(tx);
+    throw new Error("This record is no longer available to archive.");
+  }
+  store.put({ ...existing, status: "ARCHIVED", archivedAt: new Date().toISOString(), leaseOwner: undefined, leaseUntil: undefined });
+  await transactionDone(tx);
+  emitChanged();
+}
+
 /** Keep the handler's message readable when a removed or inaccessible task cannot sync. */
 export function canArchiveRejectedTaskStatus(item: OutboxOperation) {
   return item.entityType === "TASK_STATUS" && item.status === "REJECTED"

@@ -7,10 +7,7 @@ import Link from "next/link";
 import { useState } from "react";
 import {
   AlertCircle,
-  AlertTriangle,
   ArchiveRestore,
-  ChevronRight,
-  ClipboardCheck,
   ClipboardList,
   Loader2,
   Plus,
@@ -18,10 +15,10 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { useArchivedBatches, useCreateBatch, useDashboardBatches, useRestoreBatch } from "@/hooks/use-batches";
-import { useFarmProducts, useHandlerTaskQueueSummary, useTaskQueue, useTaskSummary } from "@/hooks/use-operations";
+import { useFarmProducts, useTaskSummary } from "@/hooks/use-operations";
 import { useAuth } from "@/lib/auth-context";
 import { ApiError } from "@/lib/api-client";
-import { formatDate, isFutureDate, todayIso } from "@/lib/format";
+import { farmBatchAgeDays, formatDate, isFutureDate, todayIso } from "@/lib/format";
 import type { BatchDashboardItem, TaskSummaryResponse } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { Button, buttonVariants } from "@/components/ui/button";
@@ -45,7 +42,6 @@ import { getLoggingHref, LOGGING_ORIGINS } from "@/lib/logging-navigation";
 import { useLocale } from "@/components/locale-provider";
 import { BatchMetricStrip, type BatchMetricStripItem } from "@/components/dashboard/batch-metric-strip";
 import { PageContainer, PageHeader } from "@/components/page-header";
-import { formatTaskDeadline } from "@/components/tasks/handler-task-ui";
 import { ArchivedBatchDeleteAction } from "@/components/archived-batch-delete-action";
 import {
   Dialog,
@@ -57,12 +53,7 @@ import {
   DialogTrigger,
 } from "@/components/ui/dialog";
 
-function daysElapsed(startDate: string) {
-  return Math.max(
-    0,
-    Math.round((Date.now() - new Date(startDate).getTime()) / 86_400_000)
-  );
-}
+
 
 function stageColor(stageName: string): string {
   const s = stageName.toLowerCase();
@@ -97,9 +88,6 @@ export default function DashboardPage() {
   const { data: archivedBatches } = useArchivedBatches(isManager);
   const { data: inventoryProducts } = useFarmProducts(false, isManager);
   const lowStockProducts = (Array.isArray(inventoryProducts) ? inventoryProducts : []).filter((product) => product.active && product.lowStock);
-  const handlerTaskQueue = useTaskQueue("NOW", !isManager);
-  const { data: handlerTaskSummary } = useHandlerTaskQueueSummary(!isManager);
-  const { data: taskSummary } = useTaskSummary({}, Boolean(user?.farmId));
   const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
   const [search, setSearch] = useState("");
   const [stageFilter, setStageFilter] = useState("all");
@@ -112,13 +100,9 @@ export default function DashboardPage() {
     return matchesSearch && matchesStage;
   });
   const visibleBatches = filteredBatches.slice(0, visibleCount);
-  const openTasks = handlerTaskQueue.data?.pages.flatMap((page) => page.items).slice(0, 2) ?? [];
-  const taskCount = handlerTaskSummary?.now ?? handlerTaskQueue.data?.pages[0]?.totalItems ?? 0;
   const activeBatchCount = (dashboardItems ?? []).filter(({ batch }) => batch.status === "ACTIVE").length;
   const needsAttention = visibleBatches.filter(batchNeedsAttention);
   const allGood = visibleBatches.filter((item) => !batchNeedsAttention(item));
-  const needsAttentionCount = dashboardItems ? dashboardItems.filter(batchNeedsAttention).length : null;
-  const openTaskCount = taskSummary?.open ?? null;
 
   return (
     <PageContainer className="space-y-5 sm:space-y-10">
@@ -153,44 +137,8 @@ export default function DashboardPage() {
         </div>
       )}
 
-      <DashboardSummaryStrip
-        needsAttentionCount={needsAttentionCount}
-        openTaskCount={openTaskCount}
-      />
-
       <FarmOnboardingBanner />
       <PendingInvitesBanner />
-
-      {!isManager && taskCount > 0 && (
-        <section className="overflow-hidden rounded-2xl border bg-card" aria-labelledby="dashboard-today-tasks">
-          <div className="flex items-center justify-between gap-3 px-4 py-3">
-            <h2 id="dashboard-today-tasks" className="text-sm font-bold">{t("dashboard.todayTasks")}</h2>
-            <Badge variant="secondary" className="tabular-nums">{taskCount}</Badge>
-          </div>
-          <div className="divide-y border-t">
-            {openTasks.map((task) => {
-              const deadline = formatTaskDeadline(task, t("dashboard.overdue"), t("dashboard.today"), t("dashboard.noDueDate"));
-              return (
-                <Link
-                  key={task.id}
-                  href={`/tasks?taskId=${task.id}`}
-                  className="flex min-h-14 items-center gap-3 px-4 py-2.5 transition-colors hover:bg-muted/50 focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-inset focus-visible:ring-ring/60"
-                >
-                  <span className={cn("size-2 shrink-0 rounded-full", task.overdue ? "bg-warning" : "bg-primary")} aria-hidden="true" />
-                  <span className="min-w-0 flex-1">
-                    <span className="block truncate text-sm font-semibold">{task.title}</span>
-                    <span className={cn("block truncate text-xs", task.overdue ? "font-medium text-warning-ink" : "text-muted-foreground")}>{deadline}</span>
-                  </span>
-                  <ChevronRight className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
-                </Link>
-              );
-            })}
-          </div>
-          <Link href="/tasks" className="flex min-h-11 items-center px-4 text-sm font-semibold text-primary hover:bg-muted/50 focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-inset focus-visible:ring-ring/60">
-            {t("dashboard.viewAllTasks")}
-          </Link>
-        </section>
-      )}
 
       {/* Loading skeletons */}
       {isLoading && (
@@ -240,7 +188,7 @@ export default function DashboardPage() {
               </CardContent>
             </Card>
           )}
-          {needsAttention.length > 0 && <section aria-labelledby="needs-attention-heading" className="space-y-3 sm:space-y-4"><h2 id="needs-attention-heading" className="ledger-section-heading">{displayText("Needs attention")}</h2><div className="grid gap-4 sm:grid-cols-2">{needsAttention.map((item) => <BatchCard key={item.batch.id} item={item} isManager={isManager} />)}</div></section>}
+          {needsAttention.length > 0 && <section aria-labelledby="needs-attention-heading" className="space-y-3 sm:space-y-4"><h2 id="needs-attention-heading" className="ledger-section-heading">{displayText("Batches with alerts or count issues")}</h2><div className="grid gap-4 sm:grid-cols-2">{needsAttention.map((item) => <BatchCard key={item.batch.id} item={item} isManager={isManager} />)}</div></section>}
           {allGood.length > 0 && <section aria-labelledby="no-batch-alerts-heading" className="space-y-3 sm:space-y-4"><h2 id="no-batch-alerts-heading" className="ledger-section-heading">{displayText("No active alerts or count issues")}</h2><div className={cn("grid gap-4", isManager ? "sm:grid-cols-[repeat(auto-fit,minmax(min(100%,18rem),1fr))]" : "sm:grid-cols-2 lg:grid-cols-3")}>{allGood.map((item) => <BatchCard key={item.batch.id} item={item} isManager={isManager} />)}</div></section>}
           {visibleCount < filteredBatches.length && (
             <div className="flex justify-center border-t pt-4">
@@ -259,32 +207,6 @@ export default function DashboardPage() {
 
       {isManager && archivedBatches && archivedBatches.length > 0 && <ArchivedBatches batches={archivedBatches} />}
     </PageContainer>
-  );
-}
-
-function DashboardSummaryStrip({
-  needsAttentionCount,
-  openTaskCount,
-}: {
-  needsAttentionCount: number | null;
-  openTaskCount: number | null;
-}) {
-  const { display: displayText } = useDisplayLocale();
-  const items = [
-    { label: "Needs attention", value: needsAttentionCount, icon: AlertTriangle, iconClassName: "text-warning" },
-    { label: "Open tasks", value: openTaskCount, icon: ClipboardCheck, iconClassName: "text-primary" },
-  ];
-
-  return (
-    <div className="grid grid-cols-2 gap-3" aria-label={displayText("Dashboard summary")} data-testid="dashboard-summary">
-      {items.map(({ label, value, icon: Icon, iconClassName }) => (
-        <div key={label} className="grid min-h-20 min-w-0 grid-cols-[minmax(0,1fr)_auto] content-between gap-x-2 gap-y-1 rounded-xl bg-primary/5 px-3 py-3 sm:px-4">
-          <p className="min-w-0 text-sm font-semibold leading-4 [overflow-wrap:anywhere]">{label}</p>
-          <Icon className={cn("size-5 shrink-0 sm:size-6", iconClassName)} strokeWidth={1.8} aria-hidden="true" />
-          <p className="col-span-2 text-2xl font-bold leading-none tabular-nums">{value == null ? "—" : formatCount(value)}</p>
-        </div>
-      ))}
-    </div>
   );
 }
 
@@ -316,7 +238,7 @@ function alertAttentionText(
 
 function BatchCard({ item, isManager }: { item: BatchDashboardItem; isManager: boolean }) {
   const { user } = useAuth();
-  const { data, isError } = useTaskSummary({ batchId: item.batch.id }, Boolean(user?.farmId));
+  const { data, isError } = useTaskSummary({ batchId: item.batch.id, kind: "WORK" }, Boolean(user?.farmId));
   return isManager
     ? <ManagerBatchCard item={item} taskSummary={data} taskSummaryError={isError} />
     : <HandlerBatchCard item={item} taskSummary={data} taskSummaryError={isError} />;
@@ -325,7 +247,7 @@ function BatchCard({ item, isManager }: { item: BatchDashboardItem; isManager: b
 function BatchCardHeader({ item }: { item: BatchDashboardItem }) {
   const { t, display } = useLocale();
   const { batch, summary } = item;
-  const days = daysElapsed(batch.hatchDate ?? batch.startDate);
+  const days = farmBatchAgeDays(batch.hatchDate ?? batch.startDate);
   const stageBar = stageColor(batch.stageName);
   const stageLabel = display(stageDisplayName(batch.stageName));
   const overviewHref = `/batches/${batch.id}`;
@@ -397,7 +319,10 @@ function getBatchMetricItems(
   taskSummaryError: boolean,
   t: ReturnType<typeof useLocale>["t"],
 ): BatchMetricStripItem[] {
-  return [getPopulationMetric(item, t), getTaskMetric(taskSummary, taskSummaryError, t)];
+  return [getPopulationMetric(item, t), {
+    ...getTaskMetric(taskSummary, taskSummaryError, t),
+    href: `/tasks?batch=${item.batch.id}&kind=WORK`,
+  }];
 }
 
 function ManagerBatchCard({ item, taskSummary, taskSummaryError }: { item: BatchDashboardItem; taskSummary?: TaskSummaryResponse; taskSummaryError: boolean }) {

@@ -202,6 +202,62 @@ test.describe("Record batch picker", () => {
     })).toBe(true);
   });
 
+  test("stops sending the unavailable batch record and keeps its device copy", async ({ page }) => {
+    await mockHandlerBackend(page);
+    await openPicker(page);
+    await page.keyboard.press("Escape");
+    const payload = { scheduleName: "Offline schedule", notes: "Retain the original entry" };
+    await page.evaluate(async payload => {
+      const db = await new Promise<IDBDatabase>((resolve, reject) => {
+        const request = indexedDB.open("poultry-prophet-offline-v1");
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+      });
+      await new Promise<void>((resolve, reject) => {
+        const tx = db.transaction("outbox", "readwrite");
+        const store = tx.objectStore("outbox");
+        const now = new Date().toISOString();
+        const original = { operationId: "missing-batch-37", schemaVersion: 1, entityType: "VACCINATION_SCHEDULE", userId: 2, farmId: 1, batchId: 37, payload, occurredAt: now, queuedAt: now, sequence: 1, status: "REJECTED", attemptCount: 1, lastErrorCode: "REJECTED", lastErrorMessage: "Batch 37 not found" };
+        store.put(original);
+        store.put({ ...original, operationId: "unrelated-rejection", batchId: 2, sequence: 2, lastErrorMessage: "A separate record needs review." });
+        tx.oncomplete = () => resolve();
+        tx.onabort = () => reject(tx.error);
+      });
+      db.close();
+      window.dispatchEvent(new Event("pp-offline-outbox-changed"));
+    }, payload);
+
+    await page.getByRole("button", { name: /2 need help/i }).first().click();
+    const item = page.getByRole("listitem").filter({ hasText: "This batch is no longer available to this account." });
+    await expect(item).toBeVisible();
+    await expect(page.getByText("Batch 37 not found")).toHaveCount(0);
+    await item.getByRole("button", { name: "Review options" }).click();
+    await item.getByRole("button", { name: "Go back" }).click();
+    await expect(item).toBeVisible();
+    await item.getByRole("button", { name: "Review options" }).click();
+    await item.getByRole("button", { name: "Stop sending this request" }).click();
+    await expect(item).toHaveCount(0);
+    await expect(page.getByText("A separate record needs review.")).toBeVisible();
+    await expect(page.getByText("Copies not being sent (1)")).toBeVisible();
+
+    const rows = await page.evaluate(async () => {
+      const db = await new Promise<IDBDatabase>((resolve, reject) => {
+        const request = indexedDB.open("poultry-prophet-offline-v1");
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+      });
+      const records = await new Promise<{ operationId: string; status: string; payload: unknown }[]>((resolve, reject) => {
+        const request = db.transaction("outbox").objectStore("outbox").getAll();
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+      });
+      db.close();
+      return records;
+    });
+    expect(rows.find(row => row.operationId === "missing-batch-37")).toMatchObject({ status: "ARCHIVED", payload });
+    expect(rows.find(row => row.operationId === "unrelated-rejection")).toMatchObject({ status: "REJECTED" });
+  });
+
   test("keeps offline recording scoped after refresh rejection until the same handler signs in", async ({ page }) => {
     await mockHandlerBackend(page);
     let syncCalls = 0;

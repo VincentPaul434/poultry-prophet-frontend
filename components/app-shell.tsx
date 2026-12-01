@@ -2,7 +2,7 @@
 
 import { useLocale as useDisplayLocale } from "@/components/locale-provider";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { Bell, ChevronDown, ChevronUp, ClipboardList, Egg, History, LayoutDashboard, LineChart, LogOut, MoreHorizontal, Package, Plus, Settings, UserCircle2 } from "lucide-react";
@@ -10,6 +10,7 @@ import { toast } from "sonner";
 import { useAuth } from "@/lib/auth-context";
 import { useFarmAlerts, useFarmAlertSummary } from "@/hooks/use-analytics";
 import { useIncubationAttention } from "@/hooks/use-incubation-attention";
+import { useTaskSummary } from "@/hooks/use-operations";
 import { useFarmRealtime } from "@/hooks/use-farm-realtime";
 import { useFarm } from "@/hooks/use-farm";
 import { useNetworkStatus } from "@/hooks/use-network-status";
@@ -79,6 +80,26 @@ const NAV: NavItem[] = [
   { href: "/operations", labelKey: "nav.analytics", icon: LineChart, managerOnly: true },
 ];
 
+const ALERT_SEEN_EVENT = "pp-batch-alerts-seen";
+
+function subscribeToSeenAlerts(listener: () => void) {
+  window.addEventListener(ALERT_SEEN_EVENT, listener);
+  window.addEventListener("storage", listener);
+  return () => {
+    window.removeEventListener(ALERT_SEEN_EVENT, listener);
+    window.removeEventListener("storage", listener);
+  };
+}
+
+function readSeenAlertIds(value: string) {
+  try {
+    const ids: unknown = JSON.parse(value || "[]");
+    return new Set(Array.isArray(ids) ? ids.filter((id): id is number => Number.isSafeInteger(id)) : []);
+  } catch {
+    return new Set<number>();
+  }
+}
+
 function initials(name: string | undefined) {
   if (!name) return "?";
   return name
@@ -109,11 +130,36 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const isHandler = user?.role === "HANDLER";
   const [profileOpen, setProfileOpen] = useState(false);
   const contentScrollRef = useRef<HTMLDivElement>(null);
-  const unread = authRequired ? 0 : (alertSummary?.activeTotal ?? activeAlerts?.length ?? 0) + (incubationAttention?.length ?? 0);
+  const seenKey = user?.farmId == null ? null : `pp-seen-alerts:${user.userId}:${user.farmId}`;
+  const seenValue = useSyncExternalStore(subscribeToSeenAlerts, () => {
+    try { return seenKey ? window.localStorage.getItem(seenKey) ?? "" : ""; }
+    catch { return ""; }
+  }, () => "");
+  const seenAlerts = readSeenAlertIds(seenValue);
+  const alerts = Array.isArray(activeAlerts) ? activeAlerts : [];
+  const alreadySeen = alerts.filter(alert => seenAlerts.has(alert.id)).length;
+  const unread = authRequired ? 0 : Math.max(0, (alertSummary?.activeTotal ?? alerts.length) - alreadySeen) + (incubationAttention?.length ?? 0);
+  const { data: workSummary } = useTaskSummary({ kind: "WORK" }, Boolean(user?.farmId && !authRequired));
+  const openWork = authRequired ? 0 : workSummary?.open ?? 0;
+
+  useEffect(() => {
+    const batchId = getBatchIdFromPathname(pathname);
+    if (!seenKey || authRequired || batchId == null || pathname !== `/batches/${batchId}` || !Array.isArray(activeAlerts)) return;
+    const ids = readSeenAlertIds(seenValue);
+    const unseenForThisBatch = activeAlerts.filter(alert => String(alert.batchId) === String(batchId) && !ids.has(alert.id));
+    if (!unseenForThisBatch.length) return;
+    for (const alert of unseenForThisBatch) ids.add(alert.id);
+    try {
+      window.localStorage.setItem(seenKey, JSON.stringify([...ids].slice(-1000)));
+      window.dispatchEvent(new Event(ALERT_SEEN_EVENT));
+    } catch {
+      // Alert records and acknowledgement remain available where storage is restricted.
+    }
+  }, [activeAlerts, authRequired, pathname, seenKey, seenValue]);
   const isDashboardRoute = pathname === "/dashboard";
 
   useEffect(() => {
-    if (!activeAlerts || user?.farmId == null) return;
+    if (!Array.isArray(activeAlerts) || user?.farmId == null) return;
 
     const farmId = user.farmId;
     const previous = previousAlerts.current;
@@ -193,7 +239,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 <SidebarMenu className="gap-1.5">
                   {NAV.filter((item) => item.managerOnly !== true || user?.role === "MANAGER").map(({ href, labelKey, icon: Icon }) => {
                     const active = pathname === href || pathname.startsWith(`${href}/`);
-                    const badge = href === "/alerts" ? unread : 0;
+                    const badge = href === "/alerts" ? unread : href === "/tasks" ? openWork : 0;
                     const label = t(labelKey);
 
                     return (
@@ -209,7 +255,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                           <span>{label}</span>
                         </SidebarMenuButton>
                         {badge > 0 && (
-                          <SidebarMenuBadge className="right-3 top-3 rounded-full bg-destructive px-1.5 text-xs font-bold text-destructive-foreground peer-data-active/menu-button:text-destructive-foreground">
+                          <SidebarMenuBadge data-testid={`${href.slice(1)}-nav-badge`} className="right-3 top-3 rounded-full bg-destructive px-1.5 text-xs font-bold text-destructive-foreground peer-data-active/menu-button:text-destructive-foreground">
                             {badge > 99 ? "99+" : badge}
                           </SidebarMenuBadge>
                         )}
@@ -339,7 +385,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
           </div>
         </div>
-        <MobileBottomNav isManager={user?.role === "MANAGER"} unread={unread} />
+        <MobileBottomNav isManager={user?.role === "MANAGER"} unread={unread} openWork={openWork} />
       </SidebarInset>
     </SidebarProvider>
   );
@@ -351,7 +397,7 @@ type MobileNavItem = {
   icon: typeof LayoutDashboard;
 };
 
-function MobileBottomNav({ isManager, unread }: { isManager: boolean; unread: number }) {
+function MobileBottomNav({ isManager, unread, openWork }: { isManager: boolean; unread: number; openWork: number }) {
   const { display: displayText } = useDisplayLocale();
   const pathname = usePathname();
   const router = useRouter();
@@ -399,7 +445,7 @@ function MobileBottomNav({ isManager, unread }: { isManager: boolean; unread: nu
         className="fixed inset-x-0 bottom-0 z-40 bg-card/95 shadow-[var(--shadow-mobile-dock)] backdrop-blur md:hidden"
       >
         <div className={cn("safe-nav-pb mx-auto grid max-w-lg items-center gap-0.5 px-1 pt-2 min-[375px]:gap-1 min-[375px]:px-2", isManager ? "grid-cols-4" : "grid-cols-5")}>
-          {items.slice(0, 2).map((item) => <MobileNavLink key={item.href} item={item} pathname={pathname} unread={item.href === "/alerts" ? unread : 0} />)}
+          {items.slice(0, 2).map((item) => <MobileNavLink key={item.href} item={item} pathname={pathname} unread={item.href === "/alerts" ? unread : item.href === "/tasks" ? openWork : 0} />)}
 
           {!isManager && (
             <Button
@@ -414,7 +460,7 @@ function MobileBottomNav({ isManager, unread }: { isManager: boolean; unread: nu
             </Button>
           )}
 
-          {items.slice(2).map((item) => <MobileNavLink key={item.href} item={item} pathname={pathname} unread={item.href === "/alerts" ? unread : 0} />)}
+          {items.slice(2).map((item) => <MobileNavLink key={item.href} item={item} pathname={pathname} unread={item.href === "/alerts" ? unread : item.href === "/tasks" ? openWork : 0} />)}
 
           {isManager ? (
             <Button
@@ -510,7 +556,7 @@ function MobileNavLink({ item, pathname, unread = 0 }: { item: MobileNavItem; pa
     >
       <Icon className="size-5" aria-hidden="true" />
       <span className="max-w-full truncate text-[10px] font-semibold min-[375px]:text-[11px]">{t(item.labelKey)}</span>
-      {unread > 0 && <span className="absolute right-2 top-1 flex min-h-5 min-w-5 items-center justify-center rounded-full bg-destructive px-1 text-xs font-bold text-white">{unread > 99 ? "99+" : unread}</span>}
+      {unread > 0 && <span data-testid={`${item.href.slice(1)}-nav-badge`} className="absolute right-2 top-1 flex min-h-5 min-w-5 items-center justify-center rounded-full bg-destructive px-1 text-xs font-bold text-white">{unread > 99 ? "99+" : unread}</span>}
     </Link>
   );
 }

@@ -37,14 +37,7 @@ test("handler dashboard stays readable and usable on a 320px phone", async ({ pa
   const { batch, blocked } = await mockHandlerDashboard(context, baseURL);
   await page.goto("/dashboard", { waitUntil: "domcontentloaded" });
   await expect(page.getByRole("heading", { name: "Batches", exact: true })).toBeVisible({ timeout: 45_000 });
-  const summary = page.getByTestId("dashboard-summary");
-  for (const label of ["Needs attention", "Open tasks"]) {
-    const text = summary.getByText(label, { exact: true });
-    await expect(text).toBeVisible();
-    const dimensions = await text.evaluate((element) => ({ width: element.clientWidth, scrollWidth: element.scrollWidth, textOverflow: getComputedStyle(element).textOverflow }));
-    expect(dimensions.scrollWidth).toBeLessThanOrEqual(dimensions.width + 1);
-    expect(dimensions.textOverflow).not.toBe("ellipsis");
-  }
+  await expect(page.getByTestId("dashboard-summary")).toHaveCount(0);
   const nav = page.getByRole("navigation", { name: "Mobile navigation" });
   for (const label of ["Home", "Tasks", "Incubation", "Alerts"]) {
     const link = nav.getByRole("link", { name: label, exact: true });

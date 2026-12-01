@@ -11,6 +11,10 @@ import { VaccinationTaskAction } from "@/components/vaccination-plan-card";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 
+export function formatTaskCompletedAt(timestamp: string) {
+  return new Date(timestamp).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+}
+
 export function formatTaskDeadline(task: HandlerTask, lateLabel: string, todayLabel: string, noDueLabel: string) {
   if (!task.dueAt) return noDueLabel;
   const date = new Date(task.dueAt);
@@ -23,7 +27,9 @@ export function formatTaskDeadline(task: HandlerTask, lateLabel: string, todayLa
 export function HandlerTaskRow({ task, batchName, onOpen }: { task: HandlerTask; batchName: string; onOpen: (task: HandlerTask) => void }) {
   const { t } = useLocale();
   const urgent = task.priority === "URGENT" || task.priority === "HIGH";
-  const deadline = formatTaskDeadline(task, t("tasks.overdue"), t("tasks.today"), t("tasks.noDue"));
+  const deadline = task.status === "COMPLETED" && task.completedAt
+    ? `${t("tasks.done")} · ${formatTaskCompletedAt(task.completedAt)}`
+    : formatTaskDeadline(task, t("tasks.overdue"), t("tasks.today"), t("tasks.noDue"));
   function onKeyDown(event: KeyboardEvent<HTMLElement>) {
     if (event.key === "Enter" || event.key === " ") {
       event.preventDefault();
@@ -74,7 +80,7 @@ export function HandlerTaskDetailDialog({
   onOpenChange: (open: boolean) => void;
   onDone: (task: HandlerTask, note?: string | null) => void;
 }) {
-  const { t } = useLocale();
+  const { display, t } = useLocale();
   const [note, setNote] = useState("");
   if (!task) return null;
   const completed = task.status === "COMPLETED";
@@ -95,6 +101,7 @@ export function HandlerTaskDetailDialog({
           <dl className="grid grid-cols-1 gap-3 text-sm sm:grid-cols-2">
             <div><dt className="text-xs text-muted-foreground">{t("tasks.whichBatch")}</dt><dd className="font-medium">{batchName}</dd></div>
             <div><dt className="text-xs text-muted-foreground">{t("tasks.due")}</dt><dd className="font-medium">{deadline}</dd></div>
+            {completed && task.completedAt && <div><dt className="text-xs text-muted-foreground">{display("Completed")}</dt><dd className="font-medium"><time dateTime={task.completedAt}>{formatTaskCompletedAt(task.completedAt)}</time></dd></div>}
           </dl>
           {!completed && task.sourceType !== "VACCINATION_PLAN" && <div className="space-y-2"><Label htmlFor="task-completion-message">{t("tasks.completionMessage")}</Label><Textarea id="task-completion-message" value={note} onChange={(event) => setNote(event.target.value)} placeholder={t("tasks.completionMessagePlaceholder")} maxLength={2000} rows={3} /></div>}
           {task.pendingSync && <p className="rounded-xl border border-warning-border bg-warning-muted/60 px-3 py-2 text-sm text-warning-ink">{t("tasks.handlerPendingHint")}</p>}

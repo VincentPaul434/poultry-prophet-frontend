@@ -237,6 +237,20 @@ async function mockReviewBackend(page: Page, profile: Profile, options: ReviewFi
     if (path === "/version") return route.fulfill({ json: { application: "poultry-prophet", version: "e2e", commitSha: "e2e", buildTime: "2026-01-15T00:00:00Z", environment: "test", compatibleFrontendVersion: "0.1.0-validation", offlineCapabilities: { protocolVersions: [2], commandReceipts: true, schemaReady: true, receiptEntityTypes: ["SELECTION_SESSION", "SELECTION_SESSION_UPDATE", "VACCINATION_SCHEDULE"] } } });
     if (path === "/health") return route.fulfill({ json: { status: "UP" } });
     if (path === "/offline/bootstrap") return route.fulfill({ json: { userId: profile.userId, farmId: 1, role: profile.role, batches: [batch], dashboard: [], products: [], tasks: [], vaccinationPlans: {}, overviews: {}, events: {}, inputs: {} } });
+    if (path === "/offline/reconcile-snapshot" && request.method() === "POST") {
+      const scoped = request.postDataJSON().scoped === true;
+      return route.fulfill({ json: {
+        ...(scoped && { scopedBatchIds: [2] }),
+        workingSet: {
+          userId: profile.userId, farmId: 1, role: profile.role, batches: [batch],
+          dashboard: [{ batch, summary: { activeAlertCount: 0, healthRelatedDeaths: 0, accidentalDeaths: 0, totalDeaths: 0, recordedHealthEvents: 0 } }],
+          products: [], tasks: [], vaccinationPlans: { 2: options.plan ?? [] },
+          overviews: { 2: { batch, latestIndicator: null, recentRecords: [], activeAlerts: [] } },
+          events: { 2: [] }, inputs: { 2: [] },
+        },
+        reviews: { 2: visiblePayload }, sessions: { 2: sessions },
+      } });
+    }
     if (path === "/inputs/page") return route.fulfill({ json: { items: [], page: 0, size: 20, totalItems: 0, totalPages: 0, hasPrevious: false, hasNext: false } });
     if (path === "/batches") return route.fulfill({ json: [batch] });
     if (path === "/batches/2") {
@@ -721,7 +735,7 @@ test.describe("Selection review decision flow", () => {
     await expect(page.getByText("Complete", { exact: true })).toHaveCount(0);
   });
 
-  test("shows scheduled vaccine statuses in a modal without expanding the report", async ({ page }) => {
+  test("shows vaccine name, age, and date in the report modal", async ({ page }) => {
     const plan = [
       { ...vaccine(1, "SCHEDULED"), displayState: "OVERDUE" },
       { ...vaccine(2, "SCHEDULED"), displayState: "DUE_TODAY" },
@@ -741,9 +755,10 @@ test.describe("Selection review decision flow", () => {
     expect((await report.boundingBox())!.height).toBe(heightBefore);
     for (const [dose, status] of [["Dose 1", "Overdue"], ["Dose 2", "Due today"], ["Dose 3", "Upcoming"], ["Dose 4", "Completed"]]) {
       const row = dialog.locator("li").filter({ hasText: dose });
-      await expect(row).toContainText(status);
-      await expect(row).toContainText(/Day \d+/);
-      await expect(row).toContainText(/(?:Due|Recorded) Jan/);
+      await expect(row.locator(".sr-only")).toHaveText(status);
+      await expect(row).toContainText(/D\d+/);
+      await expect(row).toContainText(/Jan \d+/);
+      await expect(row).not.toContainText(/(?:Due|Recorded) Jan/);
     }
     await expect(report.getByRole("heading", { name: "Needs review" })).toHaveCount(0);
     await expect(report.getByRole("heading", { name: "Upcoming" })).toHaveCount(0);
@@ -772,8 +787,10 @@ test.describe("Selection review decision flow", () => {
     await expect(page.getByText("Dose 1", { exact: true })).toBeVisible();
     await expect(page.getByText("Snapshot vaccine", { exact: true }).first()).toBeVisible();
     const dialog = page.getByRole("dialog", { name: "Vaccination list" });
-    await expect(dialog.locator("li").filter({ hasText: "Dose 1" })).toContainText("Current schedule");
-    await expect(dialog.locator("li").filter({ hasText: "Snapshot vaccine" })).toContainText("Saved snapshot");
+    await expect(dialog.getByRole("list", { name: "Current schedule" }).getByText("Dose 1", { exact: true })).toBeVisible();
+    const saved = dialog.getByRole("list", { name: "Saved snapshot" });
+    await expect(saved.getByText("Snapshot vaccine", { exact: true })).toBeVisible();
+    await expect(saved.getByText(/D\d+ · Jan 10, 2026/)).toBeVisible();
   });
 
   test("shows recorded deaths against starting birds without treating missing records as proof", async ({ page }) => {

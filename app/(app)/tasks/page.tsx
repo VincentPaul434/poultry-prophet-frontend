@@ -4,6 +4,7 @@ import { useLocale as useDisplayLocale } from "@/components/locale-provider";
 
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 import { CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, ClipboardList, Eye, Filter, Loader2, Plus, Search, SlidersHorizontal, Syringe, X } from "lucide-react";
+import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { toast } from "sonner";
 import { useCloseTask, useDeleteTask, useHandlerTaskQueueSummary, useTaskHistory, useTaskPage, useTaskPageInfinite, useTaskQueue, useTaskSummary, useCreateTask, useUpdateTaskStatus } from "@/hooks/use-operations";
@@ -24,7 +25,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { Textarea } from "@/components/ui/textarea";
 import { useLocale } from "@/components/locale-provider";
 import { VaccinationManagerAction } from "@/components/vaccination-plan-card";
-import { HandlerTaskDetailDialog } from "@/components/tasks/handler-task-ui";
+import { formatTaskCompletedAt, formatTaskDeadline, HandlerTaskDetailDialog } from "@/components/tasks/handler-task-ui";
 import { CloseTaskDialog } from "@/components/tasks/close-task-dialog";
 import { PageContainer, PageHeader } from "@/components/page-header";
 import { useIsMobile } from "@/hooks/use-mobile";
@@ -110,7 +111,14 @@ function TasksPageContent() {
   const desktopPageQuery = useTaskPage(managerFilters, isManager && !isMobile);
   const managerPageQuery = useTaskPageInfinite({ ...managerFilters, page: 0, size: PAGE_SIZE }, isManager && isMobile);
   const { fetchNextPage } = managerPageQuery;
-  const handlerQueueQuery = useTaskQueue(handlerQueueBucket, !isManager);
+  const filteredBatch = isManager ? undefined : managerFilters.batchId;
+  const visibleHandlerBucket = filteredBatch != null && handlerQueueBucket === "UPCOMING" ? "NOW" : handlerQueueBucket;
+  const generalHandlerQueue = useTaskQueue(handlerQueueBucket, !isManager && filteredBatch == null);
+  const batchHandlerQueue = useTaskPageInfinite({
+    page: 0, size: HANDLER_PAGE_SIZE, dueBucket: "ALL", batchId: filteredBatch, kind: "WORK",
+    view: visibleHandlerBucket === "COMPLETED" ? "COMPLETED" : "OPEN",
+  }, filteredBatch != null);
+  const handlerQueueQuery = filteredBatch == null ? generalHandlerQueue : batchHandlerQueue;
   const handlerPages = useMemo(() => handlerQueueQuery.data?.pages ?? [], [handlerQueueQuery.data?.pages]);
   const handlerPage = handlerPages.at(-1);
   const managerPages = useMemo(() => managerPageQuery.data?.pages ?? [], [managerPageQuery.data?.pages]);
@@ -132,15 +140,16 @@ function TasksPageContent() {
   const isFetchingNextPage = managerPageQuery.isFetchingNextPage;
   const fetchNextPageError = managerPageQuery.isFetchNextPageError;
   const summaryFilters = useMemo(() => ({
-    batchId: isManager ? managerFilters.batchId : undefined,
+    batchId: managerFilters.batchId,
     farmWide: isManager ? managerFilters.farmWide : undefined,
     assignedHandlerId: isManager ? managerFilters.assignedHandlerId : undefined,
     priority: isManager ? managerFilters.priority : undefined,
-    kind: isManager ? managerFilters.kind : undefined,
+    kind: isManager ? managerFilters.kind : filteredBatch != null ? "WORK" as const : undefined,
     search: isManager ? managerFilters.search : undefined,
-  }), [isManager, managerFilters.assignedHandlerId, managerFilters.batchId, managerFilters.farmWide, managerFilters.kind, managerFilters.priority, managerFilters.search]);
-  const { data: summary } = useTaskSummary(summaryFilters, isManager);
-  const handlerSummaryQuery = useHandlerTaskQueueSummary(!isManager);
+  }), [filteredBatch, isManager, managerFilters.assignedHandlerId, managerFilters.batchId, managerFilters.farmWide, managerFilters.kind, managerFilters.priority, managerFilters.search]);
+  const taskSummaryQuery = useTaskSummary(summaryFilters, isManager || filteredBatch != null);
+  const { data: summary } = taskSummaryQuery;
+  const handlerSummaryQuery = useHandlerTaskQueueSummary(!isManager && filteredBatch == null);
   const { data: handlers } = useHandlers(isManager);
   const { data: batches } = useBatches();
   const create = useCreateTask();
@@ -265,20 +274,23 @@ function TasksPageContent() {
         </SheetContent>
       </Sheet>
       </> : <HandlerTaskQueue
-        summary={handlerSummaryQuery.data}
-        summaryLoading={handlerSummaryQuery.isLoading}
-        summaryError={handlerSummaryQuery.error}
+        summary={filteredBatch == null ? handlerSummaryQuery.data : summary && {
+          now: summary.open, upcoming: 0, completed: summary.completed, vaccinationReminders: 0,
+        }}
+        summaryLoading={filteredBatch == null ? handlerSummaryQuery.isLoading : taskSummaryQuery.isLoading}
+        summaryError={filteredBatch == null ? handlerSummaryQuery.error : taskSummaryQuery.error}
+        filteredBatchName={filteredBatch == null ? undefined : batchNames.get(filteredBatch) ?? `Batch ${filteredBatch}`}
         page={page}
         items={visibleItems}
         isLoading={isLoading}
         isFetching={isFetching}
         error={error}
-        bucket={handlerQueueBucket}
+        bucket={visibleHandlerBucket}
         batchNames={batchNames}
         onBucketChange={changeHandlerQueue}
         onOpen={setSelectedTask}
         onLoadMore={() => { void handlerQueueQuery.fetchNextPage(); }}
-        onRetry={() => { void handlerQueueQuery.refetch(); void handlerSummaryQuery.refetch(); }}
+        onRetry={() => { void handlerQueueQuery.refetch(); void (filteredBatch == null ? handlerSummaryQuery : taskSummaryQuery).refetch(); }}
       />}
       {isManager
         ? <TaskDetailDialog task={activeTask} open={activeTask != null} isManager handlerNames={handlerNames} history={taskHistory} pending={update.isPending} onOpenChange={closeTaskDetails} onDone={markDone} onCloseTask={requestClose} onDelete={(task) => { closeTaskDetails(false); setDeleteTarget(task); }} />
@@ -455,7 +467,7 @@ function ManagerTaskRecords({ items, batchNames, handlerNames, onOpen }: { items
 }
 
 function formatManagerDue(task: HandlerTask) {
-  if (task.status === "COMPLETED" && task.completedAt) return `Done · ${new Date(task.completedAt).toLocaleDateString([], { month: "short", day: "numeric" })}`;
+  if (task.status === "COMPLETED" && task.completedAt) return `Done · ${formatTaskCompletedAt(task.completedAt)}`;
   if (task.status === "CANCELLED") return `Closed · ${new Date(task.updatedAt).toLocaleDateString([], { month: "short", day: "numeric" })}`;
   if (!task.dueAt) return "No due date";
   return `${task.overdue ? "Late · " : ""}${new Date(task.dueAt).toLocaleDateString([], { month: "short", day: "numeric", year: "numeric" })}`;
@@ -469,6 +481,7 @@ function TaskStatusBadge({ task }: { task: HandlerTask }) {
 
 function HandlerTaskQueue({
   summary,
+  filteredBatchName,
   summaryLoading,
   summaryError,
   page,
@@ -484,6 +497,7 @@ function HandlerTaskQueue({
   onRetry,
 }: {
   summary?: HandlerTaskQueueSummary;
+  filteredBatchName?: string;
   summaryLoading: boolean;
   summaryError: unknown;
   page?: PageResponse<HandlerTask>;
@@ -505,7 +519,7 @@ function HandlerTaskQueue({
   const combinedError = errorMessage || summaryMessage;
   const vaccinationTasks = bucket === "NOW" ? items.filter((task) => task.sourceType === "VACCINATION_PLAN") : [];
   const workItems = bucket === "NOW" ? items.filter((task) => task.sourceType !== "VACCINATION_PLAN") : items;
-  const grouped = groupHandlerTasks(workItems, bucket, {
+  const grouped = groupHandlerTasks(workItems, filteredBatchName && bucket !== "COMPLETED" ? "UPCOMING" : bucket, {
     completed: t("tasks.handlerDoneTab"),
     noDeadline: t("tasks.noDue"),
     late: t("tasks.overdue"),
@@ -514,9 +528,13 @@ function HandlerTaskQueue({
   const tabCount = (value: number | undefined) => summaryLoading && value == null ? "…" : String(value ?? 0);
   return <section className="space-y-4 pb-2">
     <PageHeader icon={ClipboardList} title={t("tasks.myTasks")} description={t("tasks.handlerSubtitle")} />
-    <div className="grid grid-cols-3 gap-1 rounded-2xl bg-muted/50 p-1" role="tablist" aria-label={t("tasks.title")}>
-      <HandlerQueueTab active={bucket === "NOW"} label={t("tasks.handlerNowTab")} count={tabCount(summary?.now)} onClick={() => onBucketChange("NOW")} />
-      <HandlerQueueTab active={bucket === "UPCOMING"} label={t("tasks.handlerUpcomingTab")} count={tabCount(summary?.upcoming)} onClick={() => onBucketChange("UPCOMING")} />
+    {filteredBatchName && <div className="flex min-h-11 flex-wrap items-center justify-between gap-2 rounded-xl border bg-card px-3 py-2">
+      <span className="min-w-0 text-sm font-semibold wrap-anywhere">{filteredBatchName}</span>
+      <Link href="/tasks" className="inline-flex min-h-11 shrink-0 items-center rounded-lg px-2 text-sm font-semibold text-primary hover:underline">{displayText("All batches")}</Link>
+    </div>}
+    <div className={`grid gap-1 rounded-2xl bg-muted/50 p-1 ${filteredBatchName ? "grid-cols-2" : "grid-cols-3"}`} role="tablist" aria-label={t("tasks.title")}>
+      <HandlerQueueTab active={bucket === "NOW"} label={filteredBatchName ? displayText("Open") : t("tasks.handlerNowTab")} count={tabCount(summary?.now)} onClick={() => onBucketChange("NOW")} />
+      {!filteredBatchName && <HandlerQueueTab active={bucket === "UPCOMING"} label={t("tasks.handlerUpcomingTab")} count={tabCount(summary?.upcoming)} onClick={() => onBucketChange("UPCOMING")} />}
       <HandlerQueueTab active={bucket === "COMPLETED"} label={t("tasks.handlerDoneTab")} count={tabCount(summary?.completed)} onClick={() => onBucketChange("COMPLETED")} />
     </div>
     {summaryMessage && !errorMessage && <p className="text-xs text-muted-foreground">{summaryMessage}</p>}
@@ -580,20 +598,13 @@ function HandlerTaskRow({ task, batchName, onOpen }: { task: HandlerTask; batchN
   const { display: displayText } = useDisplayLocale();
   const { t } = useLocale();
   const urgent = task.priority === "URGENT" || task.priority === "HIGH";
-  const deadline = formatTaskDeadline(task, t("tasks.overdue"), t("tasks.today"), t("tasks.noDue"));
+  const deadline = task.status === "COMPLETED" && task.completedAt
+    ? `${t("tasks.done")} · ${formatTaskCompletedAt(task.completedAt)}`
+    : formatTaskDeadline(task, t("tasks.overdue"), t("tasks.today"), t("tasks.noDue"));
   function onKeyDown(event: KeyboardEvent<HTMLElement>) { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); onOpen(task); } }
   return <article role="button" tabIndex={0} aria-label={`${t("tasks.handlerViewDetails")}: ${task.title}`} onClick={() => onOpen(task)} onKeyDown={onKeyDown} className={`group cursor-pointer rounded-2xl border p-3.5 outline-none transition-colors hover:border-primary/60 focus-visible:ring-2 focus-visible:ring-primary ${task.overdue && task.status !== "COMPLETED" ? "border-destructive/40 bg-destructive/5" : "bg-card"}`}>
     <div className="flex items-start gap-3"><div className="min-w-0 flex-1 space-y-1.5"><div className="flex flex-wrap items-center gap-2"><h2 className="font-semibold leading-snug">{task.title}</h2>{urgent && <Badge variant="destructive">{task.priority === "URGENT" ? "Urgent" : "High priority"}</Badge>}{task.sourceType === "VACCINATION_PLAN" && task.status !== "COMPLETED" && <Badge variant="secondary">{displayText("Reminder")}</Badge>}{task.pendingSync && <Badge variant="outline">{t("tasks.handlerPending")}</Badge>}</div><p className="flex flex-wrap gap-x-2 gap-y-1 text-xs text-muted-foreground"><span>{batchName}</span><span aria-hidden="true">·</span><span className={task.overdue && task.status !== "COMPLETED" ? "font-semibold text-destructive" : ""}>{deadline}</span></p></div><ChevronRight className="mt-1 size-5 shrink-0 text-muted-foreground transition-transform group-hover:translate-x-0.5" aria-hidden="true" /></div>
   </article>;
-}
-
-function formatTaskDeadline(task: HandlerTask, lateLabel: string, todayLabel: string, noDueLabel: string) {
-  if (!task.dueAt) return noDueLabel;
-  const date = new Date(task.dueAt);
-  if (task.overdue && task.status !== "COMPLETED") return `${lateLabel} · ${date.toLocaleDateString([], { month: "short", day: "numeric" })}`;
-  const now = new Date();
-  if (date.toDateString() === now.toDateString()) return `${todayLabel} · ${date.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}`;
-  return date.toLocaleDateString([], { month: "short", day: "numeric", year: "numeric" });
 }
 
 function TaskSummaryBar({ summary, filters, onFilter }: { summary?: TaskSummaryResponse; filters: TaskPageFilters; onFilter: (patch: Partial<TaskPageFilters>) => void }) {
@@ -612,7 +623,7 @@ function TaskDetailDialog({ task, open, isManager, handlerNames, history, pendin
   const cancelled = task.status === "CANCELLED";
   const assignedTo = task.sourceType === "SELECTION_REVIEW_FOLLOWUP" ? "Manager and handlers" : task.assignmentScope === "HANDLER" ? handlerNames.get(task.assignedHandlerId ?? -1) ?? `Handler #${task.assignedHandlerId}` : "All handlers";
   const closure = history?.slice().reverse().find((item) => item.status === "CANCELLED");
-  return <Dialog open={open} onOpenChange={onOpenChange}><DialogContent className="max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] overflow-y-auto sm:max-w-lg"><DialogHeader><DialogTitle>{task.title}</DialogTitle><DialogDescription>{displayText("Task information and completion history.")}</DialogDescription></DialogHeader><div className="space-y-4"><div className="flex flex-wrap gap-2"><Badge variant={cancelled ? "secondary" : task.overdue ? "secondary" : completed ? "secondary" : "outline"}>{cancelled ? t("tasks.closedStatus") : task.overdue ? `${t("tasks.overdueSince")} ${task.dueAt ? new Date(task.dueAt).toLocaleDateString([], { dateStyle: "medium" }) : ""}` : completed ? t("tasks.done") : task.status.replace("_", " ")}</Badge><Badge variant="secondary">{task.priority}</Badge>{task.pendingSync && <Badge variant="outline">{displayText("Waiting to sync")}</Badge>}</div><dl className="grid grid-cols-2 gap-3 text-sm"><div><dt className="text-xs text-muted-foreground">{displayText("Assigned to")}</dt><dd className="font-medium">{assignedTo}</dd></div><div><dt className="text-xs text-muted-foreground">{displayText("Due")}</dt><dd className="font-medium">{due}</dd></div><div><dt className="text-xs text-muted-foreground">{displayText("Scope")}</dt><dd className="font-medium">{task.batchId == null ? "Farm-wide" : `Batch #${task.batchId}`}</dd></div><div><dt className="text-xs text-muted-foreground">{displayText("Created")}</dt><dd className="font-medium">{new Date(task.createdAt).toLocaleString()}</dd></div>{task.completedAt && <div><dt className="text-xs text-muted-foreground">{displayText("Completed")}</dt><dd className="font-medium">{new Date(task.completedAt).toLocaleString()}{task.completedBy != null ? ` · ${handlerNames.get(task.completedBy) ?? `User #${task.completedBy}`}` : ""}</dd></div>}{cancelled && <div><dt className="text-xs text-muted-foreground">{displayText("Closed")}</dt><dd className="font-medium">{new Date(task.updatedAt).toLocaleString()}{closure?.changedBy != null ? ` · Manager #${closure.changedBy}` : ""}</dd></div>}<div><dt className="text-xs text-muted-foreground">{displayText("Source")}</dt><dd className="font-medium">{task.sourceType === "VACCINATION_PLAN" ? "Vaccination schedule" : task.sourceType === "SELECTION_REVIEW_FOLLOWUP" ? "Review follow-up" : task.sourceType ?? "Manual task"}</dd></div></dl>{task.instructions && <div className="rounded-xl border bg-muted/20 p-3 text-sm whitespace-pre-wrap"><p className="mb-1 text-xs font-semibold text-muted-foreground">{displayText("Instructions")}</p>{task.instructions}</div>}{task.completionNote && <div className="rounded-xl border bg-muted/20 p-3 text-sm whitespace-pre-wrap"><p className="mb-1 text-xs font-semibold text-muted-foreground">{cancelled ? t("tasks.closeReason") : t("tasks.completionMessageLabel")}</p>{task.completionNote}</div>}</div><DialogFooter><Button type="button" variant="outline" onClick={() => onOpenChange(false)}>{t("common.back")}</Button>{isManager && <Button type="button" variant="destructive" className="min-h-11" onClick={() => onDelete(task)}>{t("tasks.delete")}</Button>}{isManager && !completed && !cancelled && task.sourceType === "VACCINATION_PLAN" && <VaccinationManagerAction task={task} onOrphanClose={() => { onOpenChange(false); onCloseTask(task); }} />}{isManager && !completed && !cancelled && task.sourceType !== "VACCINATION_PLAN" && <Button type="button" disabled={pending} onClick={() => { onOpenChange(false); onCloseTask(task); }}>{t("tasks.closeAction")}</Button>}{(!isManager || task.sourceType === "SELECTION_REVIEW_FOLLOWUP") && !completed && !cancelled && task.sourceType !== "VACCINATION_PLAN" && <Button type="button" disabled={pending || task.pendingSync} onClick={() => onDone(task)}><CheckCircle2 className="size-4" />{t("tasks.markDone")}</Button>}</DialogFooter></DialogContent></Dialog>;
+  return <Dialog open={open} onOpenChange={onOpenChange}><DialogContent className="max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] overflow-y-auto sm:max-w-lg"><DialogHeader><DialogTitle>{task.title}</DialogTitle><DialogDescription>{displayText("Task information and completion history.")}</DialogDescription></DialogHeader><div className="space-y-4"><div className="flex flex-wrap gap-2"><Badge variant={cancelled ? "secondary" : task.overdue ? "secondary" : completed ? "secondary" : "outline"}>{cancelled ? t("tasks.closedStatus") : task.overdue ? `${t("tasks.overdueSince")} ${task.dueAt ? new Date(task.dueAt).toLocaleDateString([], { dateStyle: "medium" }) : ""}` : completed ? t("tasks.done") : task.status.replace("_", " ")}</Badge><Badge variant="secondary">{task.priority}</Badge>{task.pendingSync && <Badge variant="outline">{displayText("Waiting to sync")}</Badge>}</div><dl className="grid grid-cols-2 gap-3 text-sm"><div><dt className="text-xs text-muted-foreground">{displayText("Assigned to")}</dt><dd className="font-medium">{assignedTo}</dd></div><div><dt className="text-xs text-muted-foreground">{displayText("Due")}</dt><dd className="font-medium">{due}</dd></div><div><dt className="text-xs text-muted-foreground">{displayText("Scope")}</dt><dd className="font-medium">{task.batchId == null ? "Farm-wide" : `Batch #${task.batchId}`}</dd></div><div><dt className="text-xs text-muted-foreground">{displayText("Created")}</dt><dd className="font-medium">{new Date(task.createdAt).toLocaleString()}</dd></div>{task.completedAt && <div><dt className="text-xs text-muted-foreground">{displayText("Completed")}</dt><dd className="font-medium">{formatTaskCompletedAt(task.completedAt)}{task.completedBy != null ? ` · ${handlerNames.get(task.completedBy) ?? `User #${task.completedBy}`}` : ""}</dd></div>}{cancelled && <div><dt className="text-xs text-muted-foreground">{displayText("Closed")}</dt><dd className="font-medium">{new Date(task.updatedAt).toLocaleString()}{closure?.changedBy != null ? ` · Manager #${closure.changedBy}` : ""}</dd></div>}<div><dt className="text-xs text-muted-foreground">{displayText("Source")}</dt><dd className="font-medium">{task.sourceType === "VACCINATION_PLAN" ? "Vaccination schedule" : task.sourceType === "SELECTION_REVIEW_FOLLOWUP" ? "Review follow-up" : task.sourceType ?? "Manual task"}</dd></div></dl>{task.instructions && <div className="rounded-xl border bg-muted/20 p-3 text-sm whitespace-pre-wrap"><p className="mb-1 text-xs font-semibold text-muted-foreground">{displayText("Instructions")}</p>{task.instructions}</div>}{task.completionNote && <div className="rounded-xl border bg-muted/20 p-3 text-sm whitespace-pre-wrap"><p className="mb-1 text-xs font-semibold text-muted-foreground">{cancelled ? t("tasks.closeReason") : t("tasks.completionMessageLabel")}</p>{task.completionNote}</div>}</div><DialogFooter><Button type="button" variant="outline" onClick={() => onOpenChange(false)}>{t("common.back")}</Button>{isManager && <Button type="button" variant="destructive" className="min-h-11" onClick={() => onDelete(task)}>{t("tasks.delete")}</Button>}{isManager && !completed && !cancelled && task.sourceType === "VACCINATION_PLAN" && <VaccinationManagerAction task={task} onOrphanClose={() => { onOpenChange(false); onCloseTask(task); }} />}{isManager && !completed && !cancelled && task.sourceType !== "VACCINATION_PLAN" && <Button type="button" disabled={pending} onClick={() => { onOpenChange(false); onCloseTask(task); }}>{t("tasks.closeAction")}</Button>}{(!isManager || task.sourceType === "SELECTION_REVIEW_FOLLOWUP") && !completed && !cancelled && task.sourceType !== "VACCINATION_PLAN" && <Button type="button" disabled={pending || task.pendingSync} onClick={() => onDone(task)}><CheckCircle2 className="size-4" />{t("tasks.markDone")}</Button>}</DialogFooter></DialogContent></Dialog>;
 }
 
 function TaskSkeleton() { return <div className="space-y-2">{[1, 2, 3].map((item) => <div key={item} className="h-24 animate-pulse rounded-xl bg-muted/50" />)}</div>; }
