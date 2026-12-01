@@ -774,10 +774,9 @@ export async function commitAcknowledgedOfflineSnapshot(
     return false;
   }
   const previous = scopedBatchIds !== undefined ? fieldRow?.data : undefined;
-  // A selection can be confirmed with its batch snapshot even before a full farm has been downloaded.
-  const selectionWithoutFarmCache = scopedBatchIds !== undefined && !previous && data.role === "MANAGER"
-    && operations.every(item => item.entityType === "SELECTION_SESSION" || item.entityType === "SELECTION_SESSION_UPDATE");
-  if (scopedBatchIds !== undefined && !selectionWithoutFarmCache && previous?.role !== data.role) {
+  // A manager can confirm earlier records without storing a new farm-wide offline cache.
+  const managerWithoutFarmCache = scopedBatchIds !== undefined && !previous && data.role === "MANAGER";
+  if (scopedBatchIds !== undefined && !managerWithoutFarmCache && previous?.role !== data.role) {
     await done;
     return false;
   }
@@ -796,7 +795,7 @@ export async function commitAcknowledgedOfflineSnapshot(
   const savedAt = new Date().toISOString();
   const farmKey = `${first.userId}:${first.farmId}`;
   const scope = { userId: first.userId, farmId: first.farmId, savedAt };
-  if (!selectionWithoutFarmCache) {
+  if (!managerWithoutFarmCache) {
     tx.objectStore(FIELD_STORE).put({ key: farmKey, ...scope, data: workingSet });
     tx.objectStore(DASHBOARD_STORE).put({ key: farmKey, ...scope, items: dashboard });
   }
@@ -806,7 +805,7 @@ export async function commitAcknowledgedOfflineSnapshot(
     tx.objectStore(OVERVIEW_STORE).put({ key: `${farmKey}:${batchId}`, ...scope, batchId: Number(batchId), overview });
   }
   for (const [batchId, events] of Object.entries(data.events)) {
-    const old = selectionWithoutFarmCache ? undefined : eventRows.find(row => sameScope(row) && row.batchId === Number(batchId));
+    const old = managerWithoutFarmCache ? undefined : eventRows.find(row => sameScope(row) && row.batchId === Number(batchId));
     const merged = new Map((old?.events ?? []).map(event => [event.id, event]));
     for (const event of events) merged.set(event.id, event);
     const values = [...merged.values()].sort(compareBatchEvents).slice(0, 200);

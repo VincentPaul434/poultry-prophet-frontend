@@ -31,6 +31,7 @@ export function useRecords(batchId: number | string, limit = 14, enabled = true)
 
 export function useCreateRecord(batchId: number | string) {
   const queryClient = useQueryClient();
+  const { isManager } = useAuth();
   const { enqueue } = useOfflineSync();
   return useMutation({
     networkMode: "always",
@@ -41,19 +42,20 @@ export function useCreateRecord(batchId: number | string) {
       if (!Number.isSafeInteger(Number(batchId)) || Number(batchId) <= 0) throw new Error("Choose a valid batch.");
       // Enable only after the matching backend and reviewed receipt migration are deployed.
       // Older backends reject this operation type permanently instead of retrying it.
-      if (process.env.NEXT_PUBLIC_OFFLINE_DAILY_RECORDS !== "true") {
+      if (isManager || process.env.NEXT_PUBLIC_OFFLINE_DAILY_RECORDS !== "true") {
         if (typeof navigator !== "undefined" && !navigator.onLine) {
-          throw new Error("Offline measurements are not enabled yet. Reconnect before saving.");
+          throw new Error(isManager ? "Connect to the internet before saving this measurement." : "Offline measurements are not enabled yet. Reconnect before saving.");
         }
         return recordApi.create(batchId, body);
       }
       const operationId = newSecureUuid();
-      return enqueue({
+      const queued = await enqueue({
         entityType: "DAILY_RECORD",
         batchId: Number(batchId),
         occurredAt: new Date().toISOString(),
         payload: { ...body, recordDate: body.recordDate ?? todayIso(), operationId },
       });
+      return { ...queued, queued: true as const };
     },
     onSuccess: () => {
       // Daily records feed indicators and alerts; invalidate the batch list too because

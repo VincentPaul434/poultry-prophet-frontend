@@ -5,7 +5,6 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { selectionSessionApi } from "@/lib/api";
 import { shouldUseOfflineSnapshot } from "@/lib/api-client";
 import { useAuth } from "@/lib/auth-context";
-import { useOfflineSync } from "@/lib/offline-sync-provider";
 import {
   getSelectionSessionSnapshot,
   listOutbox,
@@ -178,26 +177,11 @@ export function useSelectionSessions(batchId: number | string, enabled = true) {
   });
 }
 
-function occurredAt(body: CreateSelectionSessionRequest) {
-  return (body.selectionDate ?? new Date().toISOString().slice(0, 10)) + "T12:00:00.000Z";
-}
-
 export function useCreateSelectionSession(batchId: number | string) {
   const queryClient = useQueryClient();
-  const { user } = useAuth();
-  const { enqueue } = useOfflineSync();
   return useMutation({
     networkMode: "always",
-    mutationFn: async (body: CreateSelectionSessionRequest) => {
-      if (!user?.farmId) throw new Error("Sign in to save this selection draft.");
-      await enqueue({
-        entityType: "SELECTION_SESSION",
-        batchId: Number(batchId),
-        occurredAt: occurredAt(body),
-        payload: body as unknown as Record<string, unknown>,
-      });
-      return toLocalDraft(body, Number(batchId), user.farmId, user.userId);
-    },
+    mutationFn: (body: CreateSelectionSessionRequest) => selectionSessionApi.create(batchId, body),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: qk.batches.selectionSessions(batchId) });
       queryClient.invalidateQueries({ queryKey: qk.batches.selectionReviewPreviewRoot(batchId) });
@@ -208,63 +192,14 @@ export function useCreateSelectionSession(batchId: number | string) {
 
 export function useUpdateSelectionSession(batchId: number | string) {
   const queryClient = useQueryClient();
-  const { user } = useAuth();
-  const { enqueue } = useOfflineSync();
   return useMutation({
     networkMode: "always",
     mutationFn: async ({ sessionId, body }: { sessionId: number; body: CreateSelectionSessionRequest }) => {
-      if (!user?.farmId) throw new Error("Sign in to save this selection draft.");
-      let targetSessionId = sessionId;
-      if (targetSessionId < 0) {
-        let syncedDraft = queryClient.getQueryData<SelectionSession[]>(qk.batches.selectionSessions(batchId))
-          ?.find((session) => session.id > 0 && session.operationId === body.operationId);
-        if (!syncedDraft) {
-          try {
-            const snapshot = await getSelectionSessionSnapshot(user.userId, user.farmId, Number(batchId));
-            syncedDraft = snapshot?.find((session) => session.id > 0 && session.operationId === body.operationId);
-          } catch { /* The outbox can still keep a not-yet-synced draft. */ }
-        }
-        if (syncedDraft) {
-          targetSessionId = syncedDraft.id;
-        } else {
-        await enqueue({
-          entityType: "SELECTION_SESSION",
-          batchId: Number(batchId),
-          occurredAt: occurredAt(body),
-          payload: body as unknown as Record<string, unknown>,
-        });
-        return toLocalDraft(body, Number(batchId), user.farmId, user.userId);
-        }
-      }
-
+      if (sessionId < 0) throw new Error("This earlier draft is still being confirmed. Refresh before editing it.");
       if (!Number.isSafeInteger(body.expectedVersion) || body.expectedVersion! < 0) {
         throw new Error("Refresh the selection draft to obtain its current revision before saving an edit.");
       }
-      // One durable command path for online saves and reconnect delivery.
-      await enqueue({
-        entityType: "SELECTION_SESSION_UPDATE",
-        batchId: Number(batchId),
-        occurredAt: occurredAt(body),
-        payload: { ...body, sessionId: targetSessionId },
-      });
-      const cached = queryClient.getQueryData<SelectionSession[]>(qk.batches.selectionSessions(batchId));
-      const existing = cached?.find((session) => session.id === targetSessionId);
-      return existing ? {
-        ...existing,
-        selectionDate: body.selectionDate ?? existing.selectionDate,
-        evaluatedCount: body.evaluatedCount,
-        acceptedCount: body.acceptedCount,
-        continueObservationCount: body.continueObservationCount,
-        notAcceptedCount: body.notAcceptedCount,
-        otherCount: body.otherCount,
-      selectionRatePercent: body.evaluatedCount > 0 ? Math.round((body.acceptedCount / body.evaluatedCount) * 10000) / 100 : null,
-        selectionRateNumerator: body.acceptedCount,
-        selectionRateDenominator: body.evaluatedCount,
-        criterionCodes: body.criterionCodes,
-        criteriaNotes: body.criteriaNotes ?? null,
-        sessionNotes: body.sessionNotes ?? null,
-        offlineSyncStatus: "PENDING" as const,
-      } : toLocalDraft(body, Number(batchId), user.farmId, user.userId);
+      return selectionSessionApi.update(batchId, sessionId, body);
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: qk.batches.selectionSessions(batchId) });
@@ -277,6 +212,7 @@ export function useUpdateSelectionSession(batchId: number | string) {
 export function useFinalizeSelectionSession(batchId: number | string) {
   const queryClient = useQueryClient();
   return useMutation({
+    networkMode: "always",
     mutationFn: ({ sessionId, expectedVersion }: { sessionId: number; expectedVersion: number }) => selectionSessionApi.finalize(batchId, sessionId, expectedVersion),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: qk.batches.selectionSessions(batchId) });

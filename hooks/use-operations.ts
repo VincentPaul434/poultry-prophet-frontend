@@ -10,6 +10,7 @@ import { useAuth } from "@/lib/auth-context";
 import { getSessionScope, getStoredUser } from "@/lib/auth-storage";
 import { financeIntentTarget, prepareManagerIntent, readManagerIntent, resolveManagerIntent, type ManagerIntent, type ManagerIntentKind } from "@/lib/manager-intents";
 import { newSecureUuid } from "@/lib/uuid";
+import { useConfirmedWrite } from "@/hooks/use-confirmed-write";
 import { offlineProductPage, projectProductHistory } from "@/lib/offline-product-history";
 import { qk } from "@/lib/query-keys";
 import type { AssignVaccinationProgramRequest, CancelTaskRequest, CompleteIncubationRequest, CreateBatchFromIncubationRequest, CreateFarmInputRequest, CreateFarmProductRequest, CreateFinancialTransactionRequest, CreateIncubationCycleRequest, CreateSexCompositionRequest, CreateTaskRequest, CreateVaccinationProgramRequest, FarmInputPageFilters, FinancePageFilters, HandlerTask, HandlerTaskQueueBucket, HandlerTaskQueueSummary, IncubationView, InventoryAdjustmentRequest, PageResponse, RecordVaccinationRequest, ReplaceVaccinationPlanRequest, SexComposition, StockInRequest, TaskPageFilters, TaskSummaryResponse, UpdateTaskStatusRequest } from "@/lib/types";
@@ -130,17 +131,20 @@ export function useFarmInputPage(filters: FarmInputPageFilters, enabled = true) 
 }
 export function useCreateFarmInput() {
   const qc = useQueryClient();
+  const { isManager } = useAuth();
+  const confirm = useConfirmedWrite();
   const { enqueue } = useOfflineSync();
   return useMutation({
     networkMode: "always",
     mutationFn: async (body: CreateFarmInputRequest) => {
+      if (isManager) return confirm(body, ({ operationId, occurredAt }) => inputApi.create({ ...body, operationId, recordedAt: body.recordedAt ?? occurredAt }), body.operationId);
       if (!body.batchId) return inputApi.create(body);
       const operationId = body.operationId ?? newSecureUuid();
       // Freeze the occurrence time before the first send; a lost response must
       // replay the same command instead of inventing a later timestamp.
       const payload = { ...body, operationId, recordedAt: body.recordedAt ?? new Date().toISOString() };
 
-      // Commit the immutable intent before delivery. The scoped outbox sender
+      // Commit the handler’s immutable intent before delivery. The scoped outbox sender
       // owns network attempts and acknowledgements, including when online, so
       // terminating the page during a request cannot lose the retry command.
       await enqueue({
@@ -518,13 +522,16 @@ export function useCloseTask() {
 }
 export function useUpdateTaskStatus() {
   const qc = useQueryClient();
+  const { isManager } = useAuth();
+  const confirm = useConfirmedWrite();
   const { enqueue } = useOfflineSync();
   return useMutation({
     networkMode: "always",
     mutationFn: async ({ id, body, batchId }: { id: number; body: UpdateTaskStatusRequest; batchId?: number | null }) => {
+      if (isManager) return confirm([id, body], ({ operationId, occurredAt }) => taskApi.updateStatus(id, { ...body, operationId, occurredAt: body.occurredAt ?? occurredAt }), body.operationId);
       const operationId = body.operationId ?? newSecureUuid();
-      const payload = { ...body, operationId, occurredAt: body.occurredAt ?? new Date().toISOString(), taskId: id };
-      await enqueue({ entityType: "TASK_STATUS", batchId: batchId ?? 0, occurredAt: payload.occurredAt, payload });
+      const payload = { ...body, operationId, occurredAt: body.occurredAt ?? new Date().toISOString() };
+      await enqueue({ entityType: "TASK_STATUS", batchId: batchId ?? 0, occurredAt: payload.occurredAt, payload: { ...payload, taskId: id } });
       return { queued: true as const, operationId };
     },
     onSuccess: (data, variables) => {
@@ -558,10 +565,13 @@ export function useSexCompositionContext(batchId: number, observedOn?: string, e
 }
 export function useRecordSexComposition() {
   const qc = useQueryClient();
+  const { isManager } = useAuth();
+  const confirm = useConfirmedWrite();
   const { enqueue } = useOfflineSync();
   return useMutation({
     networkMode: "always",
     mutationFn: async ({ batchId, body }: { batchId: number; body: CreateSexCompositionRequest }) => {
+      if (isManager) return confirm([batchId, body], ({ operationId }) => batchApi.recordSexComposition(batchId, { ...body, operationId }), body.operationId);
       const operationId = body.operationId ?? newSecureUuid();
       const payload = { ...body, operationId };
 
@@ -598,7 +608,8 @@ export function useRecordSexComposition() {
       qc.invalidateQueries({ queryKey: qk.batches.detail(variables.batchId) });
       if (!queued) {
         qc.invalidateQueries({ queryKey: qk.batches.sexComposition(variables.batchId) });
-        qc.invalidateQueries({ queryKey: qk.batches.selectionReviewPreview(variables.batchId) });
+        qc.invalidateQueries({ queryKey: qk.batches.selectionReviewPreviewRoot(variables.batchId) });
+        qc.invalidateQueries({ queryKey: qk.batches.selectionReviews(variables.batchId) });
       }
     },
   });
@@ -624,8 +635,24 @@ export function useVaccinationPlan(batchId: number, enabled = true) {
     refetchOnWindowFocus: "always",
   });
 }
+async function postVaccinationSchedule(batchId: number, schedule: Record<string, unknown>, operationId: string, occurredAt: string) {
+  const scope = getSessionScope();
+  if (!scope) throw new ApiError("Sign in before saving a vaccination schedule.", 401);
+  await vaccinationApi.saveSchedule(batchId, { ...schedule, operationId }, occurredAt, scope);
+  return { queued: false as const, operationId };
+}
+
+function invalidateVaccinationSchedule(qc: ReturnType<typeof useQueryClient>, batchId: number) {
+  qc.invalidateQueries({ queryKey: qk.batches.vaccinationPlan(batchId) });
+  qc.invalidateQueries({ queryKey: qk.batches.detail(batchId) });
+  qc.invalidateQueries({ queryKey: qk.batches.dashboard() });
+  qc.invalidateQueries({ queryKey: qk.tasks });
+}
+
 export function useCreateVaccinationProgram() {
   const qc = useQueryClient();
+  const { isManager } = useAuth();
+  const confirm = useConfirmedWrite();
   const { enqueue } = useOfflineSync();
   return useMutation({
     networkMode: "always",
@@ -634,62 +661,70 @@ export function useCreateVaccinationProgram() {
       const scheduleContext = "body" in input ? input : null;
       if (!scheduleContext) return vaccinationApi.createProgram(body);
       if (scheduleContext.replace && !Array.isArray(scheduleContext.expectedPlan)) throw new Error("Open the current vaccination schedule before changing it.");
+      const schedule = { action: "CREATE_AND_ASSIGN", replace: scheduleContext.replace, program: body,
+        ...(scheduleContext.replace ? { expectedPlan: scheduleContext.expectedPlan } : {}) };
+      if (isManager) return confirm([scheduleContext.batchId, schedule], ({ operationId, occurredAt }) =>
+        postVaccinationSchedule(scheduleContext.batchId, schedule, operationId, occurredAt));
       const operationId = newSecureUuid();
-      await enqueue({
-        entityType: "VACCINATION_SCHEDULE",
-        batchId: scheduleContext.batchId,
-        occurredAt: new Date().toISOString(),
-        payload: { action: "CREATE_AND_ASSIGN", replace: scheduleContext.replace, program: body,
-          ...(scheduleContext.replace ? { expectedPlan: scheduleContext.expectedPlan } : {}), operationId },
-      });
+      await enqueue({ entityType: "VACCINATION_SCHEDULE", batchId: scheduleContext.batchId, occurredAt: new Date().toISOString(), payload: { ...schedule, operationId } });
       return { queued: true as const, operationId };
     },
-    onSuccess: () => qc.invalidateQueries({ queryKey: qk.vaccinationPrograms }),
+    onSuccess: (result, input) => {
+      if ("body" in input && "queued" in result && !result.queued) invalidateVaccinationSchedule(qc, input.batchId);
+      return qc.invalidateQueries({ queryKey: qk.vaccinationPrograms });
+    },
   });
 }
 export function useAssignVaccinationProgram() {
   const qc = useQueryClient();
+  const { isManager } = useAuth();
+  const confirm = useConfirmedWrite();
   const { enqueue } = useOfflineSync();
   return useMutation({
     networkMode: "always",
     mutationFn: async ({ batchId, body }: { batchId: number; body: AssignVaccinationProgramRequest }) => {
+      const schedule = { action: "ASSIGN", programId: body.programId };
+      if (isManager) return confirm([batchId, schedule], ({ operationId, occurredAt }) =>
+        postVaccinationSchedule(batchId, schedule, operationId, occurredAt));
       const operationId = newSecureUuid();
-      await enqueue({ entityType: "VACCINATION_SCHEDULE", batchId, occurredAt: new Date().toISOString(), payload: { action: "ASSIGN", programId: body.programId, operationId } });
+      await enqueue({ entityType: "VACCINATION_SCHEDULE", batchId, occurredAt: new Date().toISOString(), payload: { ...schedule, operationId } });
       return { queued: true as const, operationId };
     },
     onSuccess: (_data, variables) => {
-      qc.invalidateQueries({ queryKey: qk.batches.vaccinationPlan(variables.batchId) });
-      qc.invalidateQueries({ queryKey: qk.batches.detail(variables.batchId) });
-      qc.invalidateQueries({ queryKey: qk.batches.dashboard() });
-      qc.invalidateQueries({ queryKey: qk.tasks });
+      invalidateVaccinationSchedule(qc, variables.batchId);
     },
   });
 }
 export function useReplaceVaccinationProgram() {
   const qc = useQueryClient();
+  const { isManager } = useAuth();
+  const confirm = useConfirmedWrite();
   const { enqueue } = useOfflineSync();
   return useMutation({
     networkMode: "always",
     mutationFn: async ({ batchId, body, expectedPlan }: { batchId: number; body: ReplaceVaccinationPlanRequest; expectedPlan: Array<Pick<import("@/lib/types").VaccinationPlanItem, "id" | "status">> }) => {
       if (!Array.isArray(expectedPlan)) throw new Error("Open the current vaccination schedule before changing it.");
+      const schedule = { action: "REPLACE", programId: body.programId, expectedPlan };
+      if (isManager) return confirm([batchId, schedule], ({ operationId, occurredAt }) =>
+        postVaccinationSchedule(batchId, schedule, operationId, occurredAt));
       const operationId = newSecureUuid();
-      await enqueue({ entityType: "VACCINATION_SCHEDULE", batchId, occurredAt: new Date().toISOString(), payload: { action: "REPLACE", programId: body.programId, expectedPlan, operationId } });
+      await enqueue({ entityType: "VACCINATION_SCHEDULE", batchId, occurredAt: new Date().toISOString(), payload: { ...schedule, operationId } });
       return { queued: true as const, operationId };
     },
     onSuccess: (_data, variables) => {
-      qc.invalidateQueries({ queryKey: qk.batches.vaccinationPlan(variables.batchId) });
-      qc.invalidateQueries({ queryKey: qk.batches.detail(variables.batchId) });
-      qc.invalidateQueries({ queryKey: qk.batches.dashboard() });
-      qc.invalidateQueries({ queryKey: qk.tasks });
+      invalidateVaccinationSchedule(qc, variables.batchId);
     },
   });
 }
 export function useRecordVaccination() {
   const qc = useQueryClient();
+  const { isManager } = useAuth();
+  const confirm = useConfirmedWrite();
   const { enqueue } = useOfflineSync();
   return useMutation({
     networkMode: "always",
     mutationFn: async ({ plan, body }: { plan: import("@/lib/types").VaccinationPlanItem; body: RecordVaccinationRequest }) => {
+      if (isManager) return confirm([plan.id, body], ({ operationId, occurredAt }) => vaccinationApi.record(plan.id, { ...body, operationId, recordedAt: body.recordedAt ?? occurredAt }), body.operationId);
       const operationId = body.operationId ?? newSecureUuid();
       const payload = { ...body, operationId, recordedAt: body.recordedAt ?? new Date().toISOString() };
       await enqueue({ entityType: "VACCINATION_PLAN", batchId: plan.batchId, occurredAt: payload.recordedAt, payload: { ...payload, planId: plan.id } });

@@ -3,8 +3,6 @@
 import { useLocale as useDisplayLocale } from "@/components/locale-provider";
 
 import { useEffect, useState } from "react";
-import { useRouter } from "next/navigation";
-import { AlertCircle, Bell, CheckCircle2, CloudOff, Loader2, LockKeyhole, RefreshCw, Wifi } from "lucide-react";
 import { toast } from "sonner";
 import { useLocale } from "@/components/locale-provider";
 import { useOfflineSync } from "@/lib/offline-sync-provider";
@@ -13,7 +11,6 @@ import { archiveUnavailableBatchRecord, canArchiveUnavailableBatchRecord, archiv
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Textarea } from "@/components/ui/textarea";
-import { cn } from "@/lib/utils";
 import { SyncSummary } from "@/components/sync-summary";
 import { SyncHistoryDialog } from "@/components/sync-history-dialog";
 
@@ -64,16 +61,13 @@ function measurementDetails(item: OutboxOperation, taglish: boolean): string[] {
 }
 
 type SyncStatusProps = {
-  compact?: boolean;
-  iconOnly?: boolean;
   handlerHistory?: { open: boolean; onOpenChange: (open: boolean) => void };
 };
 
-export function SyncStatusIndicator({ compact = false, iconOnly = false, handlerHistory }: SyncStatusProps) {
+export function SyncStatusIndicator({ handlerHistory }: SyncStatusProps) {
   const { display: displayText } = useDisplayLocale();
   const { snapshot, syncNow } = useOfflineSync();
   const { user } = useAuth();
-  const router = useRouter();
   const { language, t } = useLocale();
   const taglish = language === "taglish";
   const [issuesOpen, setIssuesOpen] = useState(false);
@@ -85,11 +79,8 @@ export function SyncStatusIndicator({ compact = false, iconOnly = false, handler
   const [retryError, setRetryError] = useState("");
   const [archiveConfirmId, setArchiveConfirmId] = useState<string | null>(null);
   const [archiveCache, setArchiveCache] = useState<{ scope: string | null; items: OutboxOperation[] }>({ scope: null, items: [] });
-  const [managerHistoryOpen, setManagerHistoryOpen] = useState(false);
-  const historyOpen = handlerHistory?.open ?? managerHistoryOpen;
-  const setHistoryOpen = handlerHistory?.onOpenChange ?? setManagerHistoryOpen;
   function reviewIssues() {
-    setHistoryOpen(false);
+    handlerHistory?.onOpenChange(false);
     setIssuesOpen(true);
   }
   const archiveScope = user?.farmId ? `${user.userId}:${user.farmId}` : null;
@@ -102,67 +93,6 @@ export function SyncStatusIndicator({ compact = false, iconOnly = false, handler
   }, [user?.userId, user?.farmId, archiveScope, snapshot.items]);
   const hasIssues = snapshot.issueCount > 0;
   const issues = snapshot.items.filter((item) => item.status === "CONFLICT" || item.status === "REJECTED");
-  const storageUnavailable = !snapshot.storageAvailable;
-  const isBusy = snapshot.connection === "CHECKING" || snapshot.connection === "SYNCING";
-  const pending = snapshot.pendingCount;
-  const canAct = !storageUnavailable && ((pending > 0 && snapshot.connection !== "OFFLINE") || hasIssues || archivedCopies.length > 0 || snapshot.connection === "AUTH_REQUIRED");
-  const lastSync = snapshot.lastSuccessfulSync
-    ? new Date(snapshot.lastSuccessfulSync).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })
-    : null;
-
-  const label = storageUnavailable
-    ? t("status.offlineStorageUnavailable")
-    : snapshot.connection === "AUTH_REQUIRED"
-      ? (taglish ? "Mag-sign in para maipadala ang " : "Sign in to send ") + pending
-      : hasIssues
-      ? snapshot.issueCount + (taglish ? " kailangang ayusin" : " needs help")
-      : snapshot.connection === "SYNCING"
-        ? (taglish ? "Ipinapadala…" : "Sending…")
-        : snapshot.connection === "CHECKING"
-          ? (taglish ? "Kumokonekta…" : "Connecting…")
-          : snapshot.connection === "SERVER_UNREACHABLE"
-            ? pending > 0
-              ? pending + (taglish ? " naka-save; walang server" : " saved; server unavailable")
-              : t("status.serverUnavailable")
-            : snapshot.connection === "OFFLINE"
-              ? pending > 0
-                ? pending + (taglish ? " naka-save sa phone" : " saved on phone") + (lastSync ? ` · ${lastSync}` : "")
-                : (taglish ? "Offline" : "Offline") + (lastSync ? ` · ${lastSync}` : "")
-              : pending > 0
-                ? (taglish ? "I-sync " : "Sync ") + pending
-                : "Online";
-
-  const Icon = storageUnavailable || hasIssues
-    ? AlertCircle
-    : snapshot.connection === "OFFLINE" || snapshot.connection === "SERVER_UNREACHABLE"
-      ? CloudOff
-      : snapshot.connection === "AUTH_REQUIRED"
-        ? LockKeyhole
-        : isBusy
-          ? Loader2
-          : pending > 0
-            ? RefreshCw
-            : snapshot.connection === "ONLINE"
-              ? CheckCircle2
-              : Wifi;
-  const color = storageUnavailable || hasIssues
-    ? "text-destructive"
-    : snapshot.connection === "OFFLINE" || snapshot.connection === "SERVER_UNREACHABLE" || pending > 0 || snapshot.connection === "AUTH_REQUIRED"
-      ? "text-warning-ink"
-      : "text-success";
-
-  async function handleAction() {
-    if (snapshot.connection === "AUTH_REQUIRED") {
-      router.push("/login");
-      return;
-    }
-    if (hasIssues || (archivedCopies.length > 0 && (pending === 0 || snapshot.connection === "OFFLINE"))) {
-      setIssuesOpen(true);
-      return;
-    }
-    await syncNow();
-  }
-
   async function saveObservation(item: OutboxOperation) {
     if (!observation) { setRecoveryError(taglish ? "Piliin kung ano ang naobserbahan." : "Choose what was observed."); return; }
     if (observation === "SIGNS" && !signs.trim()) { setRecoveryError(taglish ? "Ilarawan ang napansing sintomas." : "Describe the signs noticed."); return; }
@@ -219,67 +149,26 @@ export function SyncStatusIndicator({ compact = false, iconOnly = false, handler
     }
   }
 
-  const content = (
-    <>
-      <span className="relative flex size-4 items-center justify-center">
-        <Icon className={cn("size-4", color, isBusy && "animate-spin")} aria-hidden="true" />
-      </span>
-      <span className={cn("max-w-[10rem] truncate", iconOnly ? "hidden" : compact && "hidden min-[390px]:inline max-w-[7rem]")}>{label}</span>
-    </>
-  );
+  const showEarlierRecords = issues.length > 0 || archivedCopies.length > 0;
+  if (!handlerHistory && !showEarlierRecords && !issuesOpen) return null;
 
   return (
     <>
-      {handlerHistory ? <SyncSummary snapshot={snapshot} onReview={reviewIssues} /> : (
-        <div className="flex items-center gap-1">
-          {canAct ? (
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={() => void handleAction()}
-              disabled={isBusy || (snapshot.connection === "OFFLINE" && !hasIssues && archivedCopies.length === 0)}
-              className={cn(
-                "min-h-11 max-w-full gap-2 rounded-full bg-background/95 text-xs shadow-[var(--shadow-interactive-lift)]",
-                compact ? cn("min-w-11 justify-center px-2", !iconOnly && "min-[390px]:px-3") : "px-3"
-              )}
-              aria-label={label}
-            >
-              {content}
-            </Button>
-          ) : (
-            <div
-              className={cn(
-                "flex min-h-11 max-w-full items-center gap-2 rounded-full text-xs",
-                compact ? cn("min-w-11 justify-center px-2", !iconOnly && "min-[390px]:px-3") : "px-3"
-              )}
-              role="status"
-              aria-label={label}
-            >
-              {content}
-            </div>
-          )}
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon"
-            className="relative min-h-11 min-w-11 rounded-full"
-            aria-label={t("sync.openHistory")}
-            onClick={() => setHistoryOpen(true)}
-          >
-            <Bell className="size-4" aria-hidden="true" />
-            {(pending > 0 || hasIssues) && <span className="absolute right-2 top-2 size-2 rounded-full bg-warning-ink" aria-hidden="true" />}
-          </Button>
-        </div>
+      {handlerHistory ? <>
+        <SyncSummary snapshot={snapshot} onReview={reviewIssues} />
+        <SyncHistoryDialog
+          open={handlerHistory.open}
+          onOpenChange={handlerHistory.onOpenChange}
+          snapshot={snapshot}
+          onSyncNow={() => syncNow({ retryWaiting: true })}
+          onReviewIssues={reviewIssues}
+          hasArchivedCopies={archivedCopies.length > 0}
+        />
+      </> : showEarlierRecords && (
+        <Button variant="outline" type="button" className="min-h-11 text-xs" onClick={reviewIssues}>
+          {taglish ? "Suriin ang mga naunang tala" : "Review earlier saved records"}
+        </Button>
       )}
-      <SyncHistoryDialog
-        open={historyOpen}
-        onOpenChange={setHistoryOpen}
-        snapshot={snapshot}
-        onSyncNow={() => syncNow({ retryWaiting: true })}
-        onReviewIssues={reviewIssues}
-        hasArchivedCopies={archivedCopies.length > 0}
-      />
       <Dialog open={issuesOpen} onOpenChange={setIssuesOpen}>
         <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto">
           <DialogHeader>

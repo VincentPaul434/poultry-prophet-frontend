@@ -110,7 +110,7 @@ export function EditableSexCompositionMetric({ batch, fallback, readOnly = false
     }
 
     try {
-      await save.mutateAsync({
+      const saved = await save.mutateAsync({
         batchId: batch.id,
         body: {
           observedOn: date,
@@ -120,7 +120,7 @@ export function EditableSexCompositionMetric({ batch, fallback, readOnly = false
           expectedCurrentRecordId: context.data?.currentRecordId ?? current?.id ?? null,
         },
       });
-      toast.success(t("sexComposition.recorded"));
+      toast.success(t("queued" in saved ? "sexComposition.pendingSync" : "sexComposition.recorded"));
       setOpen(false);
       setError(null);
     } catch (cause) {

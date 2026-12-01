@@ -5,21 +5,22 @@ const user = { userId: 2, email: "manager@example.test", fullName: "Fixture Mana
 const vaccineProduct = { id: 17, brandName: "Fixture vaccine", productType: "VACCINE", stockUnit: "vial", stockOnHand: 100, active: true, demoStockHistory: false };
 const batch = { id: 2, farmId: 1, name: "Synthetic schedule batch", currentPopulation: 20, initialPopulation: 20, populationStatus: "VALID", hatchDate: "2026-11-01", startDate: "2026-11-01", stageName: "Brooding", status: "ACTIVE", handlerUserIds: [] };
 
-for (const ready of [true, false]) test(`online mobile schedule creation persists one create-and-assign command without a separate program POST (ready=${ready})`, async ({ page, baseURL }) => {
+for (const [ready, role] of [[true, "MANAGER"], [false, "MANAGER"], [false, "HANDLER"]] as const) test(`mobile schedule creation respects the save policy (ready=${ready}, role=${role})`, async ({ page, baseURL }) => {
   const origin = new URL(baseURL!).origin;
+  const profile = { ...user, role };
   const sent: Array<{operationId: string; entityType: string; payload: Record<string, unknown>}> = [];
   const unexpectedWrites: string[] = [];
-  await page.addInitScript(profile => localStorage.setItem("pp_auth_session", JSON.stringify({ sessionId: "schedule-command-fixture", user: profile })), user);
+  await page.addInitScript(profile => localStorage.setItem("pp_auth_session", JSON.stringify({ sessionId: "schedule-command-fixture", user: profile })), profile);
   await page.route("**/*", async route => {
     const request = route.request(); const url = new URL(request.url());
     if (url.origin !== origin) return route.abort("blockedbyclient");
     if (!url.pathname.startsWith("/api/backend/")) return ["GET", "HEAD"].includes(request.method()) ? route.continue() : route.abort("blockedbyclient");
     const path = url.pathname.slice("/api/backend".length);
-    if (path === "/auth/refresh") return route.fulfill({ json: { ...user, token: "fixture-token" } });
+    if (path === "/auth/refresh") return route.fulfill({ json: { ...profile, token: "fixture-token" } });
     if (path === "/sync/v2/operations") {
       const operations = request.postDataJSON().operations;
       sent.push(...operations);
-      return route.fulfill({ json: { results: operations.map((item: {operationId: string}) => ({ operationId: item.operationId, status: "RETRYABLE", message: "Synthetic pending command" })) } });
+      return route.fulfill({ json: { results: operations.map((item: {operationId: string}) => ({ operationId: item.operationId, status: "APPLIED", serverId: 2 })) } });
     }
     if (request.method() !== "GET") { unexpectedWrites.push(path); return route.abort("blockedbyclient"); }
     if (path === "/health") return route.fulfill({ json: { status: "UP" } });
@@ -29,7 +30,7 @@ for (const ready of [true, false]) test(`online mobile schedule creation persist
     if (path === "/batches") return route.fulfill({ json: [batch] });
     if (path === "/batches/2") return route.fulfill({ json: batch });
     if (path === "/batches/2/overview") return route.fulfill({ json: { batch, latestIndicator: null, recentRecords: [], activeAlerts: [] } });
-    if (path === "/offline/bootstrap") return route.fulfill({ json: { ...user, batches: [batch], dashboard: [], products: [], tasks: [], vaccinationPlans: {}, overviews: {}, events: {}, inputs: {} } });
+    if (path === "/offline/bootstrap") return route.fulfill({ json: { ...profile, batches: [batch], dashboard: [], products: [], tasks: [], vaccinationPlans: {}, overviews: {}, events: {}, inputs: {} } });
     if (path === "/alerts/summary") return route.fulfill({ json: { activeTotal: 0, critical: 0, warning: 0, info: 0 } });
     if (path.endsWith("/selection-review/preview")) return route.fulfill({ status: 503, json: { message: "Not needed by schedule fixture" } });
     if (path.endsWith("/summary")) return route.fulfill({ json: {} });
@@ -43,6 +44,11 @@ for (const ready of [true, false]) test(`online mobile schedule creation persist
   const vaccines = dialog.getByLabel("Vaccine name", { exact: true });
   for (let index = 0; index < await vaccines.count(); index++) await vaccines.nth(index).selectOption("17");
   await dialog.getByRole("button", { name: /Save and assign/ }).click();
+  if (!ready && role === "MANAGER") {
+    await expect(dialog.getByText(/could not confirm the vaccination schedule/i)).toBeVisible();
+    expect(sent).toHaveLength(0);
+    return;
+  }
   await expect(dialog).toHaveCount(0);
   if (!ready) {
     const readQueued = () => page.evaluate(async () => {

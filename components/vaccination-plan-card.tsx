@@ -53,11 +53,11 @@ export function VaccinationPlanCard({ batch, canEditSchedule, canReviewLegacy }:
   const expectedPlan = (plan ?? []).filter((item) => item.status !== "CANCELLED").map(({ id, status }) => ({ id, status }));
 
   async function assignSelected(id: number) {
-    try { const saved = await assign.mutateAsync({ batchId: batch.id, body: { programId: id } }); toast.success("queued" in saved ? "Schedule saved on this phone; it will sync when online." : "Vaccination schedule added to this batch"); return true; }
+    try { const saved = await assign.mutateAsync({ batchId: batch.id, body: { programId: id } }); toast.success("queued" in saved && saved.queued ? "Schedule saved on this phone; it will sync when online." : "Vaccination schedule added to this batch"); return true; }
     catch (err) { setError(err instanceof ApiError ? err.message : "Could not assign the schedule."); return false; }
   }
   async function replaceSelected(id: number, baseline: Array<Pick<VaccinationPlanItem, "id" | "status">>) {
-    try { const saved = await replace.mutateAsync({ batchId: batch.id, body: { programId: id }, expectedPlan: baseline }); toast.success("queued" in saved ? "Schedule saved on this phone; it will sync when online." : "Vaccination schedule updated"); return true; }
+    try { const saved = await replace.mutateAsync({ batchId: batch.id, body: { programId: id }, expectedPlan: baseline }); toast.success("queued" in saved && saved.queued ? "Schedule saved on this phone; it will sync when online." : "Vaccination schedule updated"); return true; }
     catch (err) { setError(err instanceof ApiError ? err.message : "Could not change the schedule."); return false; }
   }
   function updateStep(key: string, changes: Partial<DraftStep>) { setSteps((current) => current.map((step) => step.key === key ? { ...step, ...changes } : step)); }
@@ -88,7 +88,7 @@ export function VaccinationPlanCard({ batch, canEditSchedule, canReviewLegacy }:
     try {
       const created = await create.mutateAsync({ body: { name: name.trim(), items: normalized.map((step) => ({ vaccineName: step.vaccineName.trim(), farmProductId: step.farmProductId, ageOffsetValue: step.ageNumber, ageOffsetUnit: step.unit, reminderLeadDays: 1 })) }, batchId: batch.id, replace: editorBaseline.replace, ...(editorBaseline.replace ? { expectedPlan: editorBaseline.expectedPlan } : {}) });
       if ("queued" in created) {
-        toast.success("Schedule saved on this phone; it will sync when online.");
+        toast.success(created.queued ? "Schedule saved on this phone; it will sync when online." : editorBaseline.replace ? "Vaccination schedule updated" : "Vaccination schedule added to this batch");
         setShowCreate(false); setName(""); setSteps(initialSteps()); return;
       }
       if (!(editorBaseline.replace ? await replaceSelected(created.id, editorBaseline.expectedPlan) : await assignSelected(created.id))) return;

@@ -39,6 +39,7 @@ test('cold offline storage confirms a queued selection without requesting a whol
   const draft={...record(1,16),entityType:'SELECTION_SESSION'};
   const scopes=[];
   const h=loadProvider([draft],response,{
+    role:'MANAGER',
     bootstrap:async()=>{throw Error('Whole-farm bootstrap times out');},
     reconcileSnapshot:async scoped=>{
       scopes.push(scoped);
@@ -48,6 +49,23 @@ test('cold offline storage confirms a queued selection without requesting a whol
   await h.sync();
   assert.deepEqual(scopes,[true]);assert.equal(h.bootstrapCalls(),0);
   assert.equal(h.rows().length,0);assert.equal(h.successfulSyncs(),1);
+});
+test('earlier manager sex counts can be acknowledged by batch without a farm-wide cache',async()=>{
+  const draft={...record(1,16),entityType:'SEX_COMPOSITION',status:'RETRY_WAIT',
+    nextAttemptAt:new Date(Date.now()+120_000).toISOString()};
+  const h=loadProvider([draft],response,{
+    role:'MANAGER',
+    reconcileSnapshot:async scoped=>{assert.equal(scoped,true);},
+  });
+  await h.sync({retryWaiting:true});
+  assert.equal(h.bootstrapCalls(),0);assert.equal(h.rows().length,0);assert.equal(h.successfulSyncs(),1);
+  assert.equal(h.calls[0].operations[0].operationId,draft.operationId);
+});
+test('manager sessions never warm a full offline cache or accept new queued commands',async()=>{
+  const h=loadProvider([],response,{role:'MANAGER'});
+  await h.sync();
+  await assert.rejects(h.enqueue({entityType:'SEX_COMPOSITION',batchId:16,payload:{},occurredAt:'2026-11-22'}),/server confirmation/);
+  assert.equal(h.bootstrapCalls(),0); assert.equal(h.calls.length,0);
 });
 test('request validation failure isolates the bad head without trapping another batch',async()=>{
   const bad=record(1), following=record(2), good=record(3,8);

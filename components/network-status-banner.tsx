@@ -2,11 +2,13 @@
 
 import { WifiOff } from "lucide-react";
 import { useNetworkStatus } from "@/hooks/use-network-status";
+import { useAuth } from "@/lib/auth-context";
 import { useLocale } from "@/components/locale-provider";
 
 export function NetworkStatusBanner() {
   const isOnline = useNetworkStatus();
-  const { t } = useLocale();
+  const { display, t } = useLocale();
+  const { isManager } = useAuth();
 
   if (isOnline) return null;
 
@@ -17,7 +19,7 @@ export function NetworkStatusBanner() {
       aria-live="polite"
     >
       <WifiOff className="size-4 shrink-0" aria-hidden="true" />
-      <span><strong>{t("status.offlineTitle")}</strong> {t("status.offlineHint")}</span>
+      <span><strong>{t("status.offlineTitle")}</strong> {isManager ? display("Reconnect to save changes.") : t("status.offlineHint")}</span>
     </div>
   );
 }

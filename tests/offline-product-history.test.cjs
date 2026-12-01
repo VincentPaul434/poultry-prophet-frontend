@@ -66,7 +66,7 @@ test('offline bootstrap history is scoped, filtered and identified as a partial 
 
 test('history falls back on connection errors but never on forbidden access', async () => {
   let bootstrapReads = 0;
-  const offlineDb = { getOfflineBootstrap: async () => { bootstrapReads++; return { userId: 1, farmId: 2, role: 'MANAGER', inputs: { '4': [] } }; } };
+  const offlineDb = { getOfflineBootstrap: async () => { bootstrapReads++; return { ...scope, inputs: { '4': [] } }; } };
   const offlineHistory = loadHistory();
   const queryKeys = { qk: { farmInputPage: value => ['farm-inputs', 'page', value] } };
   const unavailable = loadOperations({ pageInput: async () => { throw new ApiError('offline', 0); }, offlineDb, offlineHistory, queryKeys });

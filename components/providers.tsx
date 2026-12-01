@@ -23,8 +23,8 @@ export function Providers({ children }: { children: ReactNode }) {
         <LocaleProvider>
           <AuthProvider>
             <TooltipProvider><OfflineSyncProvider>{children}</OfflineSyncProvider></TooltipProvider>
+            <ServiceWorkerRegistration />
           </AuthProvider>
-          <ServiceWorkerRegistration />
         </LocaleProvider>
         <Toaster
           richColors

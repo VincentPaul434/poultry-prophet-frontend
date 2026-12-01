@@ -83,7 +83,7 @@ test('worker registers a handler for closed-app background sync', () => {
   assert.equal(worker().hasHandler('sync'), true);
 });
 
-function registration(buildId, { environment = 'production', registrations = [], cacheApi = {}, controller = {}, notifications = [], windowEvents = {}, pathname = '/dashboard', online = true, registerError } = {}) {
+function registration(buildId, { environment = 'production', registrations = [], cacheApi = {}, controller = {}, notifications = [], windowEvents = {}, pathname = '/dashboard', online = true, registerError, isHandler = true } = {}) {
   const calls = [];
   const navigationBuildId = require('next/dist/client/navigation-build-id');
   navigationBuildId.setNavigationBuildId(buildId);
@@ -110,6 +110,7 @@ function registration(buildId, { environment = 'production', registrations = [],
     console, URL,
     require(name) {
       if (name === 'react') return { useEffect: fn => fn() };
+      if (name === '@/lib/auth-context') return { useAuth: () => ({ user: { role: isHandler ? 'HANDLER' : 'MANAGER' } }) };
       if (name === 'sonner') return { toast: { error: (...args) => notifications.push(args), info: (...args) => notifications.push(args) } };
       if (name === '@/components/locale-provider') return { useLocale: () => ({ t: key => key }) };
       if (name === 'next/dist/client/navigation-build-id') return navigationBuildId;
@@ -128,6 +129,10 @@ test('registration identifies the current deployment and bypasses HTTP cache for
   assert.equal(calls[0][0], '/sw.js?version=build%201');
   assert.equal(calls[0][1].scope, '/');
   assert.equal(calls[0][1].updateViaCache, 'none');
+});
+
+test('manager pages do not prepare a handler offline shell', () => {
+  assert.equal(registration('current', { isHandler: false }).length, 0);
 });
 
 test('registration refuses an unknown deployment instead of sharing an unversioned cache', () => {
