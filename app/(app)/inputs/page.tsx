@@ -15,6 +15,7 @@ import { Card, CardContent } from "@/components/ui/card";
 import { NativeSelect } from "@/components/ui/native-select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { InventoryManagerPanel } from "@/components/inventory-manager-panel";
+import { StockMovementHistory } from "@/components/stock-movement-history";
 import { PageContainer, PageHeader } from "@/components/page-header";
 import { ProductSyncLabel } from "@/components/product-sync-label";
 
@@ -47,6 +48,8 @@ function ManagerInputsPage() {
   const { display: displayText, t } = useDisplayLocale();
   const { data: batches } = useBatches();
   const [activeTab, setActiveTab] = useState<"inventory" | "history">("inventory");
+  const [historyView, setHistoryView] = useState<"usage" | "stock">("usage");
+  const [stockProductId, setStockProductId] = useState<number>();
   const [filterBatch, setFilterBatch] = useState("all");
   const [filterType, setFilterType] = useState<"ALL" | InputProductType>("ALL");
   const [historyPage, setHistoryPage] = useState(0);
@@ -63,6 +66,12 @@ function ManagerInputsPage() {
     () => new Map((batches ?? []).map((batch) => [batch.id, batch.name])),
     [batches],
   );
+
+  function openStockHistory(productId: number) {
+    setStockProductId(productId);
+    setHistoryView("stock");
+    setActiveTab("history");
+  }
 
   return (
     <PageContainer className="space-y-5 sm:space-y-10">
@@ -91,8 +100,14 @@ function ManagerInputsPage() {
       </nav>
 
       {activeTab === "inventory" ? (
-        <InventoryManagerPanel />
+        <InventoryManagerPanel onViewStockHistory={openStockHistory} />
       ) : (
+        <>
+          <div role="group" aria-label={displayText("History views")} className="flex flex-wrap gap-2">
+            <Button type="button" variant={historyView === "usage" ? "secondary" : "ghost"} className="min-h-11" aria-pressed={historyView === "usage"} onClick={() => setHistoryView("usage")}>{displayText("Product use")}</Button>
+            <Button type="button" variant={historyView === "stock" ? "secondary" : "ghost"} className="min-h-11" aria-pressed={historyView === "stock"} onClick={() => setHistoryView("stock")}>{displayText("Stock movements")}</Button>
+          </div>
+          {historyView === "stock" ? <StockMovementHistory key={stockProductId ?? "all"} initialProductId={stockProductId} /> : (
         <section className="space-y-3" aria-label={displayText("Product history")}>
           <div className="flex flex-col gap-2 sm:flex-row">
             <NativeSelect
@@ -210,6 +225,8 @@ function ManagerInputsPage() {
             </div>
           )}
         </section>
+          )}
+        </>
       )}
     </PageContainer>
   );

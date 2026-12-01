@@ -216,6 +216,13 @@ export function useInventoryMovements(params: { productId?: number; batchId?: nu
     staleTime: 15_000,
   });
 }
+export function useInventoryMovementPage(params: { page: number; size: number; productId?: number }) {
+  return useQuery({
+    queryKey: qk.inventoryMovements(params),
+    queryFn: () => inventoryApi.movementsPage(params),
+    staleTime: 15_000,
+  });
+}
 export function useCreateFarmProduct() { const qc = useQueryClient(); const { user } = useAuth(); return useMutation({ mutationFn: (body: CreateFarmProductRequest) => sendManagerIntent(user, "PRODUCT_CREATE", "farm", body, (saved, id, session) => inventoryApi.createProduct(saved, id, session)), onSuccess: () => qc.invalidateQueries({ queryKey: qk.inventory }) }); }
 export function useSetReorderLevel() { const qc = useQueryClient(); return useMutation({ mutationFn: ({ productId, reorderLevel }: { productId: number; reorderLevel: number | null }) => inventoryApi.setReorderLevel(productId, reorderLevel), onSuccess: () => qc.invalidateQueries({ queryKey: qk.inventory }) }); }
 export function useStockInProduct() { const qc = useQueryClient(); const { user } = useAuth(); return useMutation({ mutationFn: ({ productId, body }: { productId: number; body: StockInRequest }) => { const { operationId, ...payload } = body; return sendManagerIntent(user, "STOCK_IN", String(productId), payload, (saved, id, session) => inventoryApi.stockIn(productId, { ...saved, operationId: id }, session), operationId); }, onSuccess: async () => { await Promise.all([qc.invalidateQueries({ queryKey: qk.inventory }), qc.invalidateQueries({ queryKey: qk.finance })]); } }); }
