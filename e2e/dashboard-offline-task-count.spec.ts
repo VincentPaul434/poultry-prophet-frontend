@@ -43,8 +43,9 @@ test("manager offline task count includes tasks scheduled to become visible late
     if (path === "/health") return route.fulfill({ json: { status: "UP" } });
     return route.fulfill({ status: 404, json: { message: "Unexpected fixture request" } });
   });
+  await page.setViewportSize({ width: 1024, height: 760 });
   await page.goto("/dashboard", { waitUntil: "domcontentloaded" });
-  const count = page.getByTestId("dashboard-summary").getByText("Open tasks", { exact: true }).locator("..").locator("p").last();
+  const count = page.getByTestId("tasks-nav-badge").filter({ visible: true });
   await expect(count).toHaveText("2", { timeout: 45_000 });
   await expect.poll(() => page.evaluate(async () => {
     return await new Promise<boolean>((resolve) => {

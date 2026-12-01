@@ -21,7 +21,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { ApiError } from "@/lib/api-client";
 import { cn } from "@/lib/utils";
-import { formatDate, formatDateTime, todayIso } from "@/lib/format";
+import { farmBatchAgeDays, formatDate, formatDateTime, todayIso } from "@/lib/format";
 import { inventoryApi, selectionReviewApi } from "@/lib/api";
 import { financeCurrencyGroups, formatReviewAmount, missingProductCostCount, reportCostMetric } from "@/lib/selection-review-finance";
 import { collectDeathNotes, fetchDeathEvents } from "@/lib/death-summary";
@@ -386,7 +386,7 @@ function ReportContent({ section, payload, isManager, vaccinationPlan, vaccinati
   const { display: displayText } = useDisplayLocale();
   const products = groupProducts(payload.productUse);
   return <main className="@container min-w-0"><div className="grid items-start gap-3 @min-[560px]:grid-cols-2 @min-[900px]:grid-cols-6">
-    {section === "health" && <><ReportSection id="report-vaccination" title={displayText("Vaccination record")} className="@min-[900px]:col-span-3"><VaccinationChecklist plan={vaccinationPlan} recordedVaccines={payload.productUse.filter((item) => item.productType === "VACCINE")} loading={vaccinationLoading} error={vaccinationError} isSavedSnapshot={isSavedSnapshot} /></ReportSection>
+    {section === "health" && <><ReportSection id="report-vaccination" title={displayText("Vaccination record")} className="@min-[900px]:col-span-3"><VaccinationChecklist hatchDate={payload.batch.startDate} plan={vaccinationPlan} recordedVaccines={payload.productUse.filter((item) => item.productType === "VACCINE")} loading={vaccinationLoading} error={vaccinationError} isSavedSnapshot={isSavedSnapshot} /></ReportSection>
     <ReportSection id="report-health" title={`${displayText("Health history")} (${payload.healthEvents.length})`} className="@min-[900px]:col-span-3"><HealthHistory events={payload.healthEvents} /></ReportSection>
     {payload.incubation && <ReportSection title={displayText("Incubation")} collapsible className="@min-[560px]:col-span-2 @min-[900px]:col-span-6"><div className="grid grid-cols-2 divide-x divide-y rounded-xl border sm:grid-cols-4 sm:divide-y-0"><ReportFact label={displayText("Cycle")} value={payload.incubation.cycleName} detail={payload.incubation.incubatorCode} /><ReportFact label={displayText("Eggs")} value={String(payload.incubation.eggsLoaded)} detail={formatDate(payload.incubation.loadedDate)} /><ReportFact label={displayText("Hatched")} value={payload.incubation.hatchedCount == null ? "—" : String(payload.incubation.hatchedCount)} detail={payload.incubation.hatchRate == null ? displayText("Rate unavailable") : `${payload.incubation.hatchRate}%`} /><ReportFact label={displayText("Unhatched")} value={`${payload.incubation.unhatchedCount ?? "—"}`} detail={displayText("Recorded")} /></div></ReportSection>}</>}
     {section === "costs" && <>{isManager && <ReportSection id="report-expenses" title={displayText("Batch expenses")} className="@min-[560px]:col-span-2 @min-[900px]:col-span-6"><div className="@container">{payload.finance ? <FinanceReport finance={payload.finance} hasProductUsage={payload.productUse.length > 0} missingProductCosts={missingProductCostCount(payload)} /> : <Empty text="No batch finance data available." />}</div></ReportSection>}
@@ -448,7 +448,7 @@ function ProductUseList({ products, isManager }: { products: ReturnType<typeof g
   </div></div>;
 }
 
-function VaccinationChecklist({ plan, recordedVaccines, loading, error, isSavedSnapshot }: { plan: VaccinationPlanItem[]; recordedVaccines: SelectionReviewProductUse[]; loading: boolean; error: boolean; isSavedSnapshot: boolean }) {
+function VaccinationChecklist({ hatchDate, plan, recordedVaccines, loading, error, isSavedSnapshot }: { hatchDate: string; plan: VaccinationPlanItem[]; recordedVaccines: SelectionReviewProductUse[]; loading: boolean; error: boolean; isSavedSnapshot: boolean }) {
   const { display: displayText } = useDisplayLocale();
   if (loading) return <div className="space-y-2" aria-label={displayText("Loading vaccination record")}>{[0, 1, 2].map((index) => <div key={index} className="h-16 animate-pulse rounded-xl bg-muted" />)}</div>;
   const linkedInputIds = new Set(plan.map((item) => item.completedInputLogId).filter((id): id is number => id != null));
@@ -474,14 +474,37 @@ function VaccinationChecklist({ plan, recordedVaccines, loading, error, isSavedS
     {scheduledPlan.length > 0 && <div aria-label={displayText("Vaccination status")} className="grid grid-cols-2 overflow-hidden rounded-xl border bg-border/70 @min-[24rem]/vaccination:grid-cols-3">
       <VaccinationFact label={displayText("Completed")} value={`${completed.length} / ${scheduledPlan.length}`} detail="scheduled doses" valueClassName="text-primary" />
       <VaccinationFact label={needsReview ? "Needs review" : "Schedule"} value={needsReview ? String(attention.length + unavailable.length) : scheduled.length === 0 ? "Complete" : "On track"} detail={needsReview ? attentionDetail : scheduled.length === 0 ? "All doses recorded" : `${scheduled.length} upcoming`} valueClassName={needsReview ? "text-destructive" : "text-primary"} />
-      <VaccinationFact className="col-span-2 @min-[24rem]/vaccination:col-span-1" label={displayText("Next scheduled")} value={nextScheduled ? `Day ${nextScheduled.ageDay}` : "—"} detail={nextScheduled ? formatDate(nextScheduled.dueDate) : "No upcoming dose"} />
+      <VaccinationFact className="col-span-2 @min-[24rem]/vaccination:col-span-1" label={displayText("Next scheduled")} value={nextScheduled ? `D${nextScheduled.ageDay}` : "—"} detail={nextScheduled ? formatDate(nextScheduled.dueDate) : "No upcoming dose"} />
     </div>}
 
     {(scheduledPlan.length > 0 || additionalVaccines.length > 0) && <Dialog>
       <DialogTrigger render={<button type="button" className="flex min-h-12 w-full cursor-pointer items-center justify-between gap-3 rounded-xl border bg-card px-4 py-3 text-left text-sm font-semibold hover:bg-muted/40 focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-inset focus-visible:ring-ring/60" />}><span>{displayText("Vaccination list")}{" "}<span className="font-normal text-muted-foreground">({scheduledPlan.length + additionalVaccines.length})</span></span><ChevronRight aria-hidden="true" className="size-4 text-muted-foreground" /></DialogTrigger>
       <DialogContent className="flex max-h-[calc(100dvh-2rem)] flex-col gap-0 overflow-hidden p-0 sm:max-w-lg">
         <DialogHeader className="px-5 pb-4 pt-5 pr-12"><DialogTitle>{displayText("Vaccination list")}</DialogTitle><DialogDescription>{isSavedSnapshot ? "Current schedule alongside saved vaccine records." : "Scheduled doses and recorded vaccine products."}</DialogDescription></DialogHeader>
-        <div className="min-h-0 overflow-y-auto overscroll-contain"><ol className="divide-y border-t">{scheduledPlan.map((item) => <VaccinationReviewRow key={item.id} item={item} isSavedSnapshot={isSavedSnapshot} />)}{additionalVaccines.map((input) => <li key={`record-${input.sourceId}`} className="flex gap-3 px-3 py-3 sm:px-4"><span className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-full bg-primary/15 text-primary"><Check className="size-4" aria-hidden="true" /></span><div className="min-w-0 flex-1"><div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-1"><p className="min-w-0 flex-1 break-words text-sm font-semibold leading-5" title={input.productName ?? input.brandName}>{input.productName ?? input.brandName}</p><span className="shrink-0 rounded-full border border-primary/25 bg-primary/10 px-2 py-0.5 text-[11px] font-semibold text-primary">{displayText("Product record")}</span></div><p className="mt-1 text-xs text-muted-foreground">{isSavedSnapshot ? "Saved snapshot · " : ""}{displayText("Recorded")}{" "}{formatDate(input.recordedAt)} {displayText("· Product log")}{!isSavedSnapshot && !error ? " outside the assigned schedule" : ""}</p></div></li>)}</ol></div>
+        <div className="min-h-0 overflow-y-auto overscroll-contain">
+          {scheduledPlan.length > 0 && <div className="border-t">
+            {isSavedSnapshot && <p className="bg-muted/35 px-4 py-2 text-xs font-semibold text-muted-foreground">{displayText("Current schedule")}</p>}
+            <ol aria-label={displayText("Current schedule")} className="divide-y">
+              {scheduledPlan.map(item => <VaccinationReviewRow key={item.id} item={item} />)}
+            </ol>
+          </div>}
+          {additionalVaccines.length > 0 && <div className="border-t">
+            <p className="bg-muted/35 px-4 py-2 text-xs font-semibold text-muted-foreground">{displayText(isSavedSnapshot ? "Saved snapshot" : "Product log")}</p>
+            <ol aria-label={displayText(isSavedSnapshot ? "Saved snapshot" : "Product log")} className="divide-y">
+              {additionalVaccines.map(input => {
+                const recordedAt = new Date(input.recordedAt);
+                const recordedDate = Number.isFinite(recordedAt.getTime()) ? todayIso(recordedAt) : null;
+                return <li key={input.sourceId} className="flex items-start gap-3 px-3 py-3 sm:px-4">
+                  <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-primary/15 text-primary"><Check className="size-4" aria-hidden="true" /><span className="sr-only">{displayText("Recorded")}</span></span>
+                  <div className="min-w-0 flex-1">
+                    <p className="text-sm font-semibold wrap-anywhere">{input.productName ?? input.brandName}</p>
+                    <p className="mt-0.5 text-xs text-muted-foreground">{recordedDate && /^\d{4}-\d{2}-\d{2}$/.test(hatchDate) && `D${farmBatchAgeDays(hatchDate, recordedDate)} · `}{formatDate(recordedDate)}</p>
+                  </div>
+                </li>;
+              })}
+            </ol>
+          </div>}
+        </div>
       </DialogContent>
     </Dialog>}
     {isSavedSnapshot && additionalVaccines.length === 0 && <p className="text-sm text-muted-foreground">{displayText("No vaccine product records were saved in this snapshot.")}</p>}
@@ -492,19 +515,30 @@ function VaccinationFact({ label, value, detail, valueClassName, className }: { 
   return <div className={cn("min-w-0 bg-card px-3 py-3 sm:px-4", className)}><p className="break-words text-sm font-medium text-muted-foreground">{label}</p><p className={cn("mt-1 break-words text-lg font-bold tabular-nums", valueClassName)}>{value}</p><p className="mt-1 break-words text-sm leading-5 text-muted-foreground">{detail}</p></div>;
 }
 
-function VaccinationReviewRow({ item, isSavedSnapshot }: { item: VaccinationPlanItem; isSavedSnapshot: boolean }) {
+function VaccinationReviewRow({ item }: { item: VaccinationPlanItem }) {
   const { display: displayText } = useDisplayLocale();
   const status = vaccinationReviewStatus(item);
-  return <li className={cn("flex gap-3 px-3 py-3 sm:px-4", status.rowClassName)}><span className={cn("mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-full", status.iconClassName)}>{status.icon === "check" ? <Check className="size-4" aria-hidden="true" /> : status.icon === "alert" ? <TriangleAlert className="size-4" aria-hidden="true" /> : <Clock3 className="size-4" aria-hidden="true" />}</span><div className="min-w-0 flex-1"><div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-1"><p className="min-w-0 flex-1 break-words text-sm font-semibold leading-5" title={item.vaccineName}>{item.vaccineName}</p><span className={cn("shrink-0 rounded-full border px-2 py-0.5 text-[11px] font-semibold", status.badgeClassName)}>{status.label}</span></div><p className="mt-1 text-xs text-muted-foreground">{isSavedSnapshot ? "Current schedule · " : ""}{displayText("Day")}{" "}{item.ageDay} · {status.detail}</p></div></li>;
+  return (
+    <li className={cn("flex items-start gap-3 px-3 py-3 sm:px-4", status.rowClassName)}>
+      <span className={cn("grid size-8 shrink-0 place-items-center rounded-lg", status.iconClassName)}>
+        {status.icon === "check" ? <Check className="size-4" aria-hidden="true" /> : status.icon === "alert" ? <TriangleAlert className="size-4" aria-hidden="true" /> : <Clock3 className="size-4" aria-hidden="true" />}
+        <span className="sr-only">{displayText(status.label)}</span>
+      </span>
+      <div className="min-w-0 flex-1">
+        <p className="text-sm font-semibold wrap-anywhere">{item.vaccineName}</p>
+        <p className="mt-0.5 text-xs text-muted-foreground">D{item.ageDay} · {formatDate(item.status === "COMPLETED" ? item.completedAt ?? item.dueDate : item.dueDate)}</p>
+      </div>
+    </li>
+  );
 }
 
 function vaccinationReviewStatus(item: VaccinationPlanItem) {
-  if (item.status === "COMPLETED") return { label: "Completed", detail: item.completedAt ? `Recorded ${formatDate(item.completedAt)}` : "Completion date not recorded", icon: "check", rowClassName: "bg-primary/5", iconClassName: "bg-primary/15 text-primary", badgeClassName: "border-primary/25 bg-primary/10 text-primary" } as const;
-  if (item.status === "SKIPPED") return { label: "Skipped", detail: `Scheduled ${formatDate(item.dueDate)}`, icon: "clock", rowClassName: "bg-muted/30", iconClassName: "bg-muted text-muted-foreground", badgeClassName: "border bg-muted text-muted-foreground" } as const;
-  if (item.status === "CANCELLED") return { label: "Cancelled", detail: `Scheduled ${formatDate(item.dueDate)}`, icon: "clock", rowClassName: "bg-muted/30", iconClassName: "bg-muted text-muted-foreground", badgeClassName: "border bg-muted text-muted-foreground" } as const;
-  if (item.displayState === "OVERDUE") return { label: "Overdue", detail: `Due ${formatDate(item.dueDate)}`, icon: "alert", rowClassName: "bg-destructive/5", iconClassName: "bg-destructive/10 text-destructive", badgeClassName: "border-destructive/25 bg-destructive/10 text-destructive" } as const;
-  if (item.displayState === "DUE_TODAY") return { label: "Due today", detail: `Due ${formatDate(item.dueDate)}`, icon: "alert", rowClassName: "bg-warning-muted/40", iconClassName: "bg-warning-muted text-warning-ink", badgeClassName: "border-warning-border bg-warning-muted text-warning-ink" } as const;
-  return { label: "Upcoming", detail: `Due ${formatDate(item.dueDate)}`, icon: "clock", rowClassName: "", iconClassName: "bg-muted text-muted-foreground", badgeClassName: "border bg-muted text-muted-foreground" } as const;
+  if (item.status === "COMPLETED") return { label: "Completed", icon: "check", rowClassName: "bg-primary/5", iconClassName: "bg-primary/15 text-primary" } as const;
+  if (item.status === "SKIPPED") return { label: "Skipped", icon: "clock", rowClassName: "bg-muted/30", iconClassName: "bg-muted text-muted-foreground" } as const;
+  if (item.status === "CANCELLED") return { label: "Cancelled", icon: "clock", rowClassName: "bg-muted/30", iconClassName: "bg-muted text-muted-foreground" } as const;
+  if (item.displayState === "OVERDUE") return { label: "Overdue", icon: "alert", rowClassName: "bg-destructive/5", iconClassName: "bg-destructive/10 text-destructive" } as const;
+  if (item.displayState === "DUE_TODAY") return { label: "Due today", icon: "alert", rowClassName: "bg-warning-muted/40", iconClassName: "bg-warning-muted text-warning-ink" } as const;
+  return { label: "Upcoming", icon: "clock", rowClassName: "", iconClassName: "bg-muted text-muted-foreground" } as const;
 }
 
 function ReportSection({ id, title, children, open = false, collapsible = false, className }: { id?: string; title: string; children: ReactNode; open?: boolean; collapsible?: boolean; className?: string }) {

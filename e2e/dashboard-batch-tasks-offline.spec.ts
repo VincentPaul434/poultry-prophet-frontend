@@ -62,8 +62,8 @@ for (const role of ["MANAGER", "HANDLER"] as const) {
     await page.goto("/dashboard", { waitUntil: "domcontentloaded" });
     const first = page.locator(".ledger-batch-card").filter({ has: page.getByRole("link", { name: "Fixture batch 7", exact: true }) });
     const second = page.locator(".ledger-batch-card").filter({ has: page.getByRole("link", { name: "Fixture batch 8", exact: true }) });
-    await expect(first.getByRole("group", { name: "2 tasks; 1 overdue" })).toBeVisible({ timeout: 15_000 });
-    await expect(second.getByRole("group", { name: "1 tasks" })).toBeVisible();
+    await expect(first.getByRole("link", { name: "2 tasks; 1 overdue" })).toBeVisible({ timeout: 15_000 });
+    await expect(second.getByRole("link", { name: "1 tasks" })).toBeVisible();
     await expect.poll(() => page.evaluate(async () => await new Promise<boolean>((resolve) => {
       const request = indexedDB.open("poultry-prophet-offline-v1");
       request.onerror = () => resolve(false);
@@ -93,7 +93,7 @@ for (const role of ["MANAGER", "HANDLER"] as const) {
     const offlineSummary = page.waitForResponse((response) => new URL(response.url()).pathname === "/api/backend/tasks/summary" && response.status() === 503 && new URL(response.url()).searchParams.get("batchId") === "7");
     await page.reload({ waitUntil: "domcontentloaded" });
     await offlineSummary;
-    await expect(first.getByRole("group", { name: "1 tasks; 1 overdue" })).toBeVisible({ timeout: 20_000 });
-    await expect(second.getByRole("group", { name: "1 tasks" })).toBeVisible();
+    await expect(first.getByRole("link", { name: "1 tasks; 1 overdue" })).toBeVisible({ timeout: 20_000 });
+    await expect(second.getByRole("link", { name: "1 tasks" })).toBeVisible();
   });
 }

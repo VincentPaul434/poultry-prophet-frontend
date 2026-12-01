@@ -15,7 +15,7 @@ import { useSelectionSessions } from "@/hooks/use-selection-sessions";
 import { useAuth } from "@/lib/auth-context";
 import { useLocale } from "@/components/locale-provider";
 import { ApiError } from "@/lib/api-client";
-import { formatDate, formatDateTime } from "@/lib/format";
+import { farmBatchAgeDays, formatDate, formatDateTime } from "@/lib/format";
 import type { Alert, Batch, FarmInputLog, InputProductType, Severity } from "@/lib/types";
 import type { ProductHistoryPage } from "@/lib/offline-product-history";
 import { ProductSyncLabel } from "@/components/product-sync-label";
@@ -37,9 +37,7 @@ import { VaccinationPlanCard } from "@/components/vaccination-plan-card";
 import { EventSyncStatus } from "@/components/event-sync-status";
 import { PopulationReconciliationReview } from "@/components/population-reconciliation-review";
 
-function daysElapsed(startDate: string) {
-  return Math.max(0, Math.round((Date.now() - new Date(startDate).getTime()) / 86_400_000));
-}
+
 
 function BatchDetailNavigation() {
   return <PageBackLink destination="dashboard" />;
@@ -176,7 +174,7 @@ export default function BatchDetailPage({ params }: { params: Promise<{ batchId:
 
   const { batch, activeAlerts } = data;
   const hatchDate = batch.hatchDate ?? batch.startDate;
-  const days = daysElapsed(hatchDate);
+  const days = farmBatchAgeDays(hatchDate);
   const activeSelectionDraft = selectionSessions.data?.find(
     (session) => session.status === "DRAFT" && session.selectionReviewId != null,
   );

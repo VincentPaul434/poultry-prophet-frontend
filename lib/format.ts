@@ -56,6 +56,20 @@ export function shiftCalendarDate(date: string, days: number): string {
   return result.toISOString().slice(0, 10);
 }
 
+/** Batch age follows calendar dates in the Philippines, starting on day zero. */
+export function farmBatchAgeDays(hatchDate: string, asOf = todayIso()) {
+  const age = (Date.parse(asOf) - Date.parse(hatchDate)) / 86_400_000;
+  return Number.isFinite(age) ? Math.max(0, Math.floor(age)) : 0;
+}
+
+export function currentBatchStage<T extends { hatchDate?: string | null; startDate: string; stageName: string }>(batch: T): T {
+  const hatchDate = batch.hatchDate ?? batch.startDate;
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(hatchDate) || !Number.isFinite(Date.parse(hatchDate))) return batch;
+  const age = farmBatchAgeDays(hatchDate);
+  const stageName = age <= 30 ? "brooding" : age <= 120 ? "ranging" : "pre-conditioning";
+  return batch.stageName === stageName ? batch : { ...batch, stageName };
+}
+
 export function isFutureDate(value: string | null | undefined): boolean {
   return !!value && value > todayIso();
 }

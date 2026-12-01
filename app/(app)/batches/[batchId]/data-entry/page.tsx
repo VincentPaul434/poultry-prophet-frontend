@@ -10,7 +10,7 @@ import { useBatchEvents, useBatchEventPage, useBatchEventReport } from "@/hooks/
 import { useHandlers } from "@/hooks/use-reference";
 import { useAuth } from "@/lib/auth-context";
 import { LOGGING_ORIGINS, parseLoggingOrigin } from "@/lib/logging-navigation";
-import { shiftCalendarDate, todayIso } from "@/lib/format";
+import { farmBatchAgeDays, shiftCalendarDate, todayIso } from "@/lib/format";
 import { Skeleton } from "@/components/ui/skeleton";
 import { PageBackLink } from "@/components/page-back-link";
 import { BatchLogSection, EventTimeline } from "@/components/batch-log-section";
@@ -97,9 +97,7 @@ function eventLabel(value: string) {
   return value.replaceAll("_", " ").toLowerCase().replace(/(^|\s)\S/g, (character) => character.toUpperCase());
 }
 
-function daysElapsed(startDate: string) {
-  return Math.max(0, Math.round((Date.now() - new Date(startDate).getTime()) / 86_400_000));
-}
+
 
 function stageLabel(stageName?: string) {
   const value = stageName?.replaceAll("-", " ").trim();
@@ -143,7 +141,7 @@ function EventHistoryPageContent({
       : origin ?? LOGGING_ORIGINS.dashboard;
 
   const batchStage = stageLabel(batch?.stageName);
-  const batchDay = batch ? daysElapsed(batch.hatchDate ?? batch.startDate) : null;
+  const batchDay = batch ? farmBatchAgeDays(batch.hatchDate ?? batch.startDate) : null;
 
   return (
     <div className={isManager ? "mx-auto flex w-full max-w-[90rem] flex-col space-y-6" : "mx-auto max-w-3xl space-y-6 pb-[calc(6.5rem+env(safe-area-inset-bottom))]"}>

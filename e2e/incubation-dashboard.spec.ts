@@ -148,7 +148,7 @@ test.describe("Incubation dashboard on mobile", () => {
     await page.goto("/dashboard");
 
     const summary = page.getByTestId("dashboard-summary");
-    await expect(summary).toBeVisible();
+    await expect(summary).toHaveCount(0);
     await expect(summary.getByText("Low stock", { exact: true })).toHaveCount(0);
     await expect(page.getByTestId("dashboard-sticky-header")).not.toContainText("Sunrise Farm");
     await expectNoHorizontalOverflow(page);

@@ -12,6 +12,7 @@ function load(file, mocks) {
   return exports;
 }
 const { qk } = load('lib/query-keys.ts', {});
+const format = load('lib/format.ts', {});
 const { pendingPopulation } = load('lib/pending-population.ts', {});
 const row = (overrides = {}) => ({ userId: 1, farmId: 2, batchId: 35, entityType: 'BATCH_EVENT', status: 'RETRY_WAIT', operationId: 'death-50', payload: { eventType: 'HEALTH_DEATH', affectedCount: 50 }, ...overrides });
 
@@ -26,7 +27,7 @@ for (const confirmed of [200, 150]) test(`offline cards and detail retain ${conf
   const batch = { id: 35, initialPopulation: 200, currentPopulation: confirmed };
   const hooks = load('hooks/use-batches.ts', {
     react: { useEffect: () => {} }, '@tanstack/react-query': { useQuery: x => x, useQueryClient: () => ({}) },
-    '@/lib/auth-context': { useAuth: () => ({ user: { userId: 1, farmId: 2 } }) }, '@/lib/query-keys': { qk },
+    '@/lib/auth-context': { useAuth: () => ({ user: { userId: 1, farmId: 2 } }) }, '@/lib/query-keys': { qk }, '@/lib/format': format,
     '@/lib/api-client': { shouldUseOfflineSnapshot: () => true }, '@/lib/api': { batchApi: {
       list: async () => { throw new Error('offline'); }, get: async () => { throw new Error('offline'); },
       overview: async () => { throw new Error('offline'); }, dashboard: async () => { throw new Error('offline'); },
@@ -38,6 +39,16 @@ for (const confirmed of [200, 150]) test(`offline cards and detail retain ${conf
   assert.equal((await hooks.useBatch(35).queryFn()).currentPopulation, confirmed);
   assert.equal((await hooks.useBatchOverview(35).queryFn()).batch.currentPopulation, confirmed);
   assert.equal((await hooks.useDashboardBatches().queryFn())[0].batch.currentPopulation, confirmed);
+});
+
+test('an offline snapshot advances from Brooding at the farm calendar age boundaries', () => {
+  const today = format.todayIso();
+  for (const [age, stage] of [[0, 'brooding'], [30, 'brooding'], [31, 'ranging'], [120, 'ranging'], [121, 'pre-conditioning']]) {
+    const hatchDate = format.shiftCalendarDate(today, -age);
+    const cached = { hatchDate, startDate: today, stageName: 'brooding' };
+    assert.equal(format.currentBatchStage(cached).stageName, stage);
+    assert.equal(cached.stageName, 'brooding');
+  }
 });
 
 test('summary uses the same confirmed batch count instead of an older report population', () => {

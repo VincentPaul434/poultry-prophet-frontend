@@ -3,6 +3,7 @@
 import { useEffect } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { batchApi } from "@/lib/api";
+import { currentBatchStage } from "@/lib/format";
 import { shouldUseOfflineSnapshot } from "@/lib/api-client";
 import { qk } from "@/lib/query-keys";
 import type { ArchiveBatchRequest, Batch, CreateBatchRequest, DeleteBatchRequest } from "@/lib/types";
@@ -27,6 +28,7 @@ export function useBatches({ enabled = true }: BatchListOptions = {}) {
   return useQuery({
     networkMode: "always",
     queryKey: qk.batches.lists(),
+    select: batches => batches.map(currentBatchStage),
     queryFn: async () => {
       try {
         const startedAt = Date.now();
@@ -55,6 +57,7 @@ export function useBatches({ enabled = true }: BatchListOptions = {}) {
 export function useBatch(batchId: number | string, enabled = true) {
   const { user } = useAuth();
   return useQuery({
+    select: currentBatchStage,
     networkMode: "always",
     queryKey: qk.batches.detail(batchId),
     queryFn: async () => {
@@ -164,6 +167,7 @@ export function useBatchOverview(batchId: number | string, enabled = true) {
   return useQuery({
     networkMode: "always",
     queryKey: qk.batches.overview(batchId),
+    select: overview => ({ ...overview, batch: currentBatchStage(overview.batch) }),
     queryFn: async () => {
       try {
         const startedAt = Date.now();
@@ -263,6 +267,7 @@ export function useDashboardBatches() {
   }, [farmId, queryClient, userId]);
 
   return useQuery({
+    select: items => items.map(item => ({ ...item, batch: currentBatchStage(item.batch) })),
     networkMode: "always",
     queryKey: qk.batches.dashboard(),
     queryFn: async () => {

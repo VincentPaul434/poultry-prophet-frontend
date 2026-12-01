@@ -25,7 +25,7 @@ async function dashboard(page: Page, origin: string, role: "HANDLER" | "MANAGER"
     if (request.method() !== "GET") return route.abort("blockedbyclient");
     if (path === "/tasks/summary") return failSummary
       ? route.fulfill({ status: 403, json: { message: "Unavailable" } })
-      : route.fulfill({ json: { open: 7, late: 1, today: 1, upcoming: 3, noDueDate: 2, completed: 9, cancelled: 4 } });
+      : route.fulfill({ json: { open: url.searchParams.get("kind") === "WORK" ? 7 : 10, late: 1, today: 1, upcoming: 3, noDueDate: 2, completed: 9, cancelled: 4 } });
     if (path === "/batches/dashboard") return route.fulfill({ json: items });
     if (path === "/farm") return route.fulfill({ json: { id: 1, name: "Fixture farm" } });
     if (["/alerts", "/batches", "/batches/archived", "/incubation-cycles/attention", "/invites/pending"].includes(path)) return route.fulfill({ json: [] });
@@ -41,23 +41,24 @@ async function dashboard(page: Page, origin: string, role: "HANDLER" | "MANAGER"
   await page.goto("/dashboard", { waitUntil: "domcontentloaded" });
   await expect(page.getByText("Active batches: 1")).toBeVisible({ timeout: 45_000 });
   if (failedSummary) await failedSummary;
-  return page.getByTestId("dashboard-summary").getByText("Open tasks", { exact: true }).locator("..").locator("p").last();
+  return page.getByTestId("tasks-nav-badge").filter({ visible: true });
 }
 
 for (const role of ["HANDLER", "MANAGER"] as const) {
-  test(`${role.toLowerCase()} sees the complete open-task summary on mobile`, async ({ page, baseURL }) => {
+  test(`${role.toLowerCase()} sees the assigned-work badge`, async ({ page, baseURL }) => {
     if (!baseURL || new URL(baseURL).hostname !== "localhost") throw new Error("The fixture requires localhost");
+    if (role === "MANAGER") await page.setViewportSize({ width: 1024, height: 760 });
     const count = await dashboard(page, new URL(baseURL).origin, role);
     await expect(count).toHaveText("7");
-    await page.setViewportSize({ width: 390, height: 844 });
+    if (role === "HANDLER") await page.setViewportSize({ width: 390, height: 844 });
     await expect(count).toHaveText("7");
     await page.getByRole("textbox", { name: "Search batches" }).fill("no matching batch");
     await expect(count).toHaveText("7");
   });
 }
 
-test("an unavailable task summary does not appear as zero", async ({ page, baseURL }) => {
+test("an unavailable work count leaves the badge hidden", async ({ page, baseURL }) => {
   if (!baseURL || new URL(baseURL).hostname !== "localhost") throw new Error("The fixture requires localhost");
   const count = await dashboard(page, new URL(baseURL).origin, "HANDLER", true);
-  await expect(count).toHaveText("—");
+  await expect(count).toHaveCount(0);
 });

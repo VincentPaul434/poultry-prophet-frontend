@@ -305,6 +305,8 @@ function offlineTaskSummary(tasks: HandlerTask[], filters: Partial<TaskPageFilte
     if (filters.assignedHandlerId != null && task.assignedHandlerId !== filters.assignedHandlerId) return false;
     if (filters.priority && task.priority !== filters.priority) return false;
     if (filters.sourceType && task.sourceType !== filters.sourceType) return false;
+    if (filters.kind === "WORK" && isVaccinationTask(task)) return false;
+    if (filters.kind === "VACCINATION" && !isVaccinationTask(task)) return false;
     if (filters.assignmentScope && task.assignmentScope !== filters.assignmentScope) return false;
     if (filters.search && !task.title.toLowerCase().includes(filters.search.toLowerCase())) return false;
     return isManager || !task.visibleFrom || new Date(task.visibleFrom).getTime() <= Date.now();

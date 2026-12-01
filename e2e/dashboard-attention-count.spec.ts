@@ -19,6 +19,11 @@ async function openDashboard(page: Page, origin: string) {
       lastEventDate: null, finance: null, tasks: { open: 0, overdue: 0 },
     } };
   });
+  const alerts = [1, 2].map((id, index) => ({
+    id, batchId: items[index].batch.id, batchName: items[index].batch.name,
+    severity: "WARNING", message: `Fixture alert ${id}`, indicatorType: "HEALTH_CONCERN",
+    acknowledged: false, createdAt: "2026-11-25T09:00:00Z",
+  }));
   await page.addInitScript((user) => {
     localStorage.setItem("pp_auth_session", JSON.stringify({ sessionId: "attention-count-fixture", user }));
     localStorage.setItem("pp_language", "en");
@@ -33,8 +38,12 @@ async function openDashboard(page: Page, origin: string) {
     if (request.method() !== "GET") return route.abort("blockedbyclient");
     if (path === "/batches/dashboard") return route.fulfill({ json: items });
     if (path === "/farm") return route.fulfill({ json: { id: 1, name: "Fixture farm", location: null, description: null } });
-    if (path === "/alerts" || path === "/batches" || path === "/batches/archived" || path === "/incubation-cycles/attention" || path === "/invites/pending") return route.fulfill({ json: [] });
-    if (path === "/alerts/summary") return route.fulfill({ json: { activeTotal: 1, critical: 0, warning: 1, info: 0 } });
+    if (path === "/alerts") return route.fulfill({ json: alerts });
+    if (path === "/alerts/page") return route.fulfill({ json: { items: alerts, page: 0, size: 20, totalItems: alerts.length, totalPages: 1, hasNext: false, hasPrevious: false } });
+    const targetBatch = items.find(item => path === `/batches/${item.batch.id}`);
+    if (targetBatch) return route.fulfill({ json: targetBatch.batch });
+    if (path === "/batches" || path === "/batches/archived" || path === "/incubation-cycles/attention" || path === "/invites/pending") return route.fulfill({ json: [] });
+    if (path === "/alerts/summary") return route.fulfill({ json: { activeTotal: 2, critical: 0, warning: 2, info: 0 } });
     if (path === "/tasks/handler-queue/summary") return route.fulfill({ json: { now: 0, upcoming: 0, done: 0 } });
     if (path === "/tasks/handler-queue") return route.fulfill({ json: { items: [], page: 0, size: 10, totalItems: 0, totalPages: 0, hasPrevious: false, hasNext: false } });
     if (path === "/offline/bootstrap") return route.fulfill({ json: { userId: 8, farmId: 1, batches: items.map(({ batch }) => batch), dashboard: items, products: [], tasks: [], vaccinationPlans: {}, overviews: {}, events: {}, inputs: {} } });
@@ -44,20 +53,34 @@ async function openDashboard(page: Page, origin: string) {
   });
   await page.goto("/dashboard", { waitUntil: "domcontentloaded" });
   await expect(page.getByText("Active batches: 7")).toBeVisible({ timeout: 45_000 });
-  return page.getByTestId("dashboard-summary").getByText("Needs attention", { exact: true }).locator("..").locator("p").last();
+  return page.getByRole("region", { name: "Batches with alerts or count issues" });
 }
 
-test("attention summary includes a batch beyond the initial six cards", async ({ page, baseURL }) => {
+test("search brings a flagged batch beyond the first page into its group", async ({ page, baseURL }) => {
   if (!baseURL || new URL(baseURL).hostname !== "localhost") throw new Error("The fixture requires localhost");
   const count = await openDashboard(page, new URL(baseURL).origin);
   await expect(page.getByText("Fixture batch 7", { exact: true })).toHaveCount(0);
-  await expect(count).toHaveText("1");
+  await page.getByRole("textbox", { name: "Search batches" }).fill("Fixture batch 7");
+  await expect(count.getByRole("link", { name: "Fixture batch 7", exact: true })).toBeVisible();
 });
 
-test("searching the cards does not change the farm-wide attention summary", async ({ page, baseURL }) => {
+test("searching for a healthy batch keeps the home summary tiles removed", async ({ page, baseURL }) => {
   if (!baseURL || new URL(baseURL).hostname !== "localhost") throw new Error("The fixture requires localhost");
   const count = await openDashboard(page, new URL(baseURL).origin);
   await page.getByRole("textbox", { name: "Search batches" }).fill("Fixture batch 1");
   await expect(page.getByText("Fixture batch 1", { exact: true })).toBeVisible();
-  await expect(count).toHaveText("1");
+  await expect(count).toHaveCount(0);
+  await expect(page.getByTestId("dashboard-summary")).toHaveCount(0);
+});
+
+test("View batch clears the alerts badge for that batch and leaves another batch unread", async ({ page, baseURL }) => {
+  await openDashboard(page, new URL(baseURL!).origin);
+  const badge = page.getByTestId("alerts-nav-badge").filter({ visible: true });
+  await expect(badge).toHaveText("2");
+  await page.goto("/alerts");
+  await page.getByRole("link", { name: "View batch", exact: true }).first().click();
+  await expect(page).toHaveURL(/\/batches\/\d+$/);
+  await expect(badge).toHaveText("1");
+  await page.reload();
+  await expect(badge).toHaveText("1");
 });
