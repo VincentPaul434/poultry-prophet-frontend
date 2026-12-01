@@ -33,6 +33,7 @@ function client(items = [], events = []) {
     '@/lib/query-keys': { qk: { batches: { events: () => ['events'] } } },
     '@/lib/offline-sync-provider': { useOfflineSync: () => ({ snapshot: { items }, enqueue: async item => queued.push(item) }) },
     '@/lib/auth-context': { useAuth: () => ({ user: { userId: 1, farmId: 2, fullName: 'Handler' } }) },
+    '@/hooks/use-confirmed-write': { useConfirmedWrite: () => undefined },
     '@/lib/uuid': { newSecureUuid: () => operationId }, '@/lib/offline-db': db, '@/lib/format': format,
   }, { Date: RecordingDate });
   return { hooks, queued };

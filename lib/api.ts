@@ -539,6 +539,17 @@ function taskParams(filters: Partial<TaskPageFilters>) {
   return params;
 }
 export const vaccinationApi = {
+  // The command endpoint applies the schedule and its plan changes atomically.
+  saveSchedule: async (batchId: number, payload: Record<string, unknown> & { operationId: string }, occurredAt: string, scope: string) => {
+    const { results } = await syncApi.operations({ deviceId: "manager-online", operations: [{
+      operationId: payload.operationId, schemaVersion: 1, entityType: "VACCINATION_SCHEDULE", batchId, occurredAt, payload,
+    }] }, scope);
+    const result = results.find(item => item.operationId === payload.operationId);
+    if (result?.status === "APPLIED" || result?.status === "ALREADY_APPLIED") return;
+    const status = result?.status === "CONFLICT" ? 409 : result?.status === "REJECTED" ? 400 : result?.status === "AUTH_REQUIRED" ? 401 : 503;
+    const message = status === 503 ? "The server could not confirm the vaccination schedule. Try saving again." : result?.message;
+    throw new ApiError(message ?? "Could not save the vaccination schedule.", status);
+  },
   programs: () => apiClient.get<VaccinationProgram[]>("/vaccination-programs").then((r) => r.data),
   createProgram: (body: CreateVaccinationProgramRequest) => apiClient.post<VaccinationProgram>("/vaccination-programs", body).then((r) => r.data),
   plan: (batchId: number) => apiClient.get<VaccinationPlanItem[]>(`/batches/${batchId}/vaccination-plan`).then((r) => r.data),

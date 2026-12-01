@@ -28,10 +28,11 @@ export function DataRefreshControl() {
     busy.current = true;
     setRefreshing(true);
     try {
-      await syncNow();
+      if (user?.role === "HANDLER") await syncNow();
+      else void syncNow({ retryWaiting: true }).catch(() => undefined);
       if (getSessionScope() === scope) {
         await refreshActiveFarmQueries(client);
-        if (user?.farmId && getSessionScope() === scope) await refreshOfflineTasks(user.userId, user.farmId);
+        if (user?.role === "HANDLER" && user.farmId && getSessionScope() === scope) await refreshOfflineTasks(user.userId, user.farmId);
       }
     } catch {
       if (getSessionScope() === scope) toast.error(t("refresh.failed"));

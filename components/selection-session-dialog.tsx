@@ -6,7 +6,6 @@ import { useMemo, useState } from "react";
 import { CircleAlert, CircleCheck, ClipboardCheck, Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import { useCreateSelectionSession, useFinalizeSelectionSession, useSelectionSessions, useUpdateSelectionSession } from "@/hooks/use-selection-sessions";
-import { ApiError } from "@/lib/api-client";
 import { newSecureUuid } from "@/lib/uuid";
 import { formatDate, todayIso } from "@/lib/format";
 import type { CreateSelectionSessionRequest, SelectionReviewResponse, SelectionSession } from "@/lib/types";
@@ -206,21 +205,21 @@ export function SelectionOutcomePanel({
       const saved = editingDraftId == null
         ? await create.mutateAsync(request)
         : await update.mutateAsync({ sessionId: editingDraftId, body: request });
-      if (editingDraftId == null) setEditingDraftId(saved.id);
-      const needsOnlineFinalization = finalizing && (saved.id < 0 || saved.offlineSyncStatus != null || !navigator.onLine || !Number.isSafeInteger(saved.version));
-      if (finalizing && !needsOnlineFinalization) await finalize.mutateAsync({ sessionId: saved.id, expectedVersion: saved.version! });
-      toast.success(needsOnlineFinalization
-        ? "Draft saved. Wait for sync, then review and finalize the saved draft."
-        : finalizing
-          ? "Selection outcome finalized."
-          : editingDraftId == null
-            ? "Selection outcome saved as a draft."
-            : saved.offlineSyncStatus
-              ? "Draft saved on this device and will sync when online."
-              : "Selection outcome draft updated.");
+      setEditingDraftId(saved.id);
+      setEditingVersion(saved.version);
+      setOperationId(newSecureUuid());
+      if (finalizing) {
+        if (saved.version == null || !Number.isSafeInteger(saved.version)) {
+          setError("Draft saved. Refresh the report before finalizing it.");
+          return;
+        }
+        await finalize.mutateAsync({ sessionId: saved.id, expectedVersion: saved.version });
+      }
+      toast.success(finalizing ? "Selection outcome finalized."
+        : editingDraftId == null ? "Selection outcome saved as a draft." : "Selection outcome draft updated.");
       reset(); setOpen(false);
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Could not save the selection outcome.");
+      setError(err instanceof Error ? err.message : "Could not save the selection outcome.");
     }
   }
 

@@ -355,16 +355,11 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             <div aria-label={displayText("Page tools")} className="mb-2 flex min-w-0 flex-wrap items-center gap-x-3">
               <div className="min-w-0">{backendEnvironment === "local" || backendEnvironment === "validation" ? <span className="inline-flex rounded-full bg-muted px-3 py-1.5 text-sm font-medium text-muted-foreground">{backendEnvironment === "local" ? "Local preview" : "Test environment"}</span> : null}</div>
               <div className="ml-auto flex min-w-0 max-w-full items-center gap-1">
-                {isHandler ? (
-                  <SyncStatusIndicator handlerHistory={{ open: handlerHistoryOpen, onOpenChange: setHandlerHistoryOpen }} />
-                ) : (
-                  <span className="hidden md:inline-flex"><SyncStatusIndicator /></span>
-                )}
+                <SyncStatusIndicator handlerHistory={isHandler ? { open: handlerHistoryOpen, onOpenChange: setHandlerHistoryOpen } : undefined} />
                 <DataRefreshControl />
               </div>
             </div>
-            <SyncReadinessBanner />
-            <WelcomeBackSyncBanner />
+            {isHandler && <><SyncReadinessBanner /><WelcomeBackSyncBanner /></>}
             {compatibilityMismatch && (
               <div className="mt-3 mb-6 rounded-xl border border-destructive/30 bg-destructive/5 px-4 py-3 text-sm text-destructive md:mt-0" role="alert">
                 {displayText("Frontend/backend version mismatch. Frontend")}{" "}{frontendVersion}{displayText("; backend expects")}{" "}{" "}{release.data?.compatibleFrontendVersion}.

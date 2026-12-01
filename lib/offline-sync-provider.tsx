@@ -175,7 +175,7 @@ export function OfflineSyncProvider({ children }: { children: ReactNode }) {
 
       // Server history can be slow after reconnect. Local confirmation is
       // already durable and the on-screen queue need not wait for that request.
-      if (session && navigator.onLine && !isAuthRequired() && historyRequest.current !== session) {
+      if (user.role === "HANDLER" && session && navigator.onLine && !isAuthRequired() && historyRequest.current !== session) {
         historyRequest.current = session;
         void syncApi.history().then(({ entries }) => {
           if (!isCurrent() || isAuthRequired()) return;
@@ -247,19 +247,24 @@ export function OfflineSyncProvider({ children }: { children: ReactNode }) {
       const sessionScope = getSessionScope();
       const storedUser = getStoredUser();
       if (!sessionScope || storedUser?.userId !== user.userId || storedUser.farmId !== user.farmId) return;
+      const queued = await refresh();
+      if (scopeRef.current !== scope || getSessionScope() !== sessionScope) return;
+      const hasQueued = queued.some(item => pendingStatuses([item.status]));
+      // Only earlier records use the manager’s queue after the switch to online saves.
+      if (user.role === "MANAGER" && !hasQueued) {
+        setSnapshot((current) => ({ ...current, connection: navigator.onLine ? "ONLINE" : "OFFLINE" }));
+        return;
+      }
       setSnapshot((current) => ({ ...current, connection: "CHECKING" }));
       const reachable = await serverReachable();
-      if (scopeRef.current !== scope) return;
+      if (scopeRef.current !== scope || getSessionScope() !== sessionScope) return;
       if (!reachable) {
         setSnapshot((current) => ({ ...current, connection: navigator.onLine ? "SERVER_UNREACHABLE" : "OFFLINE" }));
         await refresh();
         return;
       }
-      if (scopeRef.current !== scope) return;
-      const queued = await refresh();
-      if (scopeRef.current !== scope || getSessionScope() !== sessionScope) return;
       // A full farm download can time out. It must never delay queued records.
-      if (!queued.some(item => pendingStatuses([item.status])) && Date.now() - bootstrapAtRef.current > 5 * 60_000) {
+      if (!hasQueued && Date.now() - bootstrapAtRef.current > 5 * 60_000) {
         if (await hydrateOfflineBootstrap()) bootstrapAtRef.current = Date.now();
       }
 
@@ -307,8 +312,7 @@ export function OfflineSyncProvider({ children }: { children: ReactNode }) {
           if (candidates.length) {
             try {
               const cached = await getOfflineBootstrap(user.userId, user.farmId);
-              const selectionOnly = candidates.every(item => item.entityType === "SELECTION_SESSION" || item.entityType === "SELECTION_SESSION_UPDATE");
-              const scoped = cached?.role === user.role || (!cached && selectionOnly);
+              const scoped = cached?.role === user.role || (!cached && user.role === "MANAGER");
               await reconcileAcknowledgedCommands(candidates, response.results, owner,
                 { userId: user.userId, farmId: user.farmId, role: user.role }, {
                   snapshot: operations => offlineApi.reconcileSnapshot(operations, sessionScope, scoped),
@@ -423,7 +427,7 @@ export function OfflineSyncProvider({ children }: { children: ReactNode }) {
     if (isLoading || authRequired || isAuthRequired() || !currentScope || !user?.farmId) return;
     let active = true;
     void retryOutboxIssues(user.userId, user.farmId).then(() => {
-      if (active) void syncNow();
+      if (active) void syncNow({ retryWaiting: user.role === "MANAGER" });
     }).catch(() => { if (active) void refresh(); });
     return () => { active = false; };
   // The scope transition, rather than a refresh of the user object, is the trigger.
@@ -460,6 +464,7 @@ export function OfflineSyncProvider({ children }: { children: ReactNode }) {
 
   const enqueue = useCallback(async ({ entityType, batchId, payload, occurredAt }: EnqueueInput) => {
     if (!user?.farmId || !isAuthenticated) throw new Error("Sign in before saving a farm record.");
+    if (user.role === "MANAGER") throw new Error("Manager records require server confirmation.");
     const operationId = typeof payload.operationId === "string" ? payload.operationId : newSecureUuid();
     if (!/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(operationId)) {
       throw new Error("This record has an invalid operation ID and was not saved. Please try again.");
@@ -485,7 +490,7 @@ export function OfflineSyncProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     if (isLoading) return;
-    const initialise = window.setTimeout(() => { void refresh(); void syncNow(); }, 0);
+    const initialise = window.setTimeout(() => { void refresh(); void syncNow({ retryWaiting: user?.role === "MANAGER" }); }, 0);
     const onOnline = () => scheduleSync(100);
     const onFocus = () => scheduleSync(100);
     const onVisibility = () => { if (document.visibilityState === "visible") scheduleSync(100); };
@@ -501,7 +506,7 @@ export function OfflineSyncProvider({ children }: { children: ReactNode }) {
       document.removeEventListener("visibilitychange", onVisibility);
       stopListening();
     };
-  }, [isLoading, refresh, scheduleSync, syncNow]);
+  }, [isLoading, refresh, scheduleSync, syncNow, user?.role]);
 
   const value = useMemo(() => ({ snapshot, enqueue, syncNow, retryIssues }), [enqueue, retryIssues, snapshot, syncNow]);
   return <OfflineSyncContext.Provider value={value}>{children}</OfflineSyncContext.Provider>;

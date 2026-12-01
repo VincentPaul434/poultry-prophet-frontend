@@ -1,5 +1,6 @@
 "use client";
 
+import { useAuth } from "@/lib/auth-context";
 import { useEffect } from "react";
 import { getNavigationBuildId } from "next/dist/client/navigation-build-id";
 import { usePathname } from "next/navigation";
@@ -14,9 +15,12 @@ function currentController(version: string) {
 }
 
 export function ServiceWorkerRegistration() {
+  const { user } = useAuth();
+  const isHandler = user?.role === "HANDLER";
   const { t } = useLocale();
   const pathname = usePathname();
   useEffect(() => {
+    if (!isHandler) return;
     let failureReported = false;
     let refreshReported = false;
     let preparationReported = false;
@@ -69,6 +73,7 @@ export function ServiceWorkerRegistration() {
       scope: "/",
       updateViaCache: "none",
     }).then((registration) => {
+      if (disposed || !registration) return;
       requestCacheRetirement();
       const reportIncompletePreparation = async (worker: ServiceWorker | null) => {
         if (!worker || disposed || preparationReported || !window.caches) return;
@@ -124,10 +129,10 @@ export function ServiceWorkerRegistration() {
       disposed = true;
       window.removeEventListener("focus", requestCacheRetirement);
     };
-  }, [t]);
+  }, [isHandler, t]);
 
   useEffect(() => {
-    if (!pathname || !/^\/batches\/[1-9]\d*(?:\/(?:data-entry|selection))?\/?$/.test(pathname) || !("serviceWorker" in navigator)) return;
+    if (!isHandler || !pathname || !/^\/batches\/[1-9]\d*(?:\/(?:data-entry|selection))?\/?$/.test(pathname) || !("serviceWorker" in navigator)) return;
     const version = getNavigationBuildId();
     if (!version) return;
 
@@ -143,6 +148,6 @@ export function ServiceWorkerRegistration() {
       navigator.serviceWorker.removeEventListener("controllerchange", prepareRoute);
       window.removeEventListener("online", prepareRoute);
     };
-  }, [pathname]);
+  }, [isHandler, pathname]);
   return null;
 }

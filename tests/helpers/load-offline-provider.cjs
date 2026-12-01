@@ -31,7 +31,7 @@ function loadProvider(initial, send, options={}) {
     'react/jsx-runtime':{jsx:(_,props)=>props},
     '@tanstack/react-query':{useQueryClient:()=>({invalidateQueries:()=>{}})},
     './api-client':{ApiError}, './api':{offlineApi:{bootstrap:async()=>{bootstrapCalls++; return options.bootstrap ? options.bootstrap(bootstrapCalls) : ({batches:[],dashboard:[],products:[]});},reconcileSnapshot:async(_ops,_scope,scoped)=>options.reconcileSnapshot(scoped)},syncApi:{history:async()=>({entries:[]}),operations:async body=>{calls.push(structuredClone(body));return send(body);}}},
-    './auth-context':{useAuth:()=>({user:{userId:1,farmId:2,role:'MANAGER'},isAuthenticated:true,isLoading:false,authRequired:false})},
+    './auth-context':{useAuth:()=>({user:{userId:1,farmId:2,role:options.role??'HANDLER'},isAuthenticated:true,isLoading:false,authRequired:false})},
     './offline-reconciliation':{reconcileAcknowledgedCommands:async(items,_results,owner,_scope,deps)=>{
       if(!deps.current())throw new Error('Session changed');
       if(options.failSnapshot)throw new Error('Offline snapshot unavailable');
@@ -46,7 +46,7 @@ function loadProvider(initial, send, options={}) {
     vm.runInNewContext(ts.transpileModule(fs.readFileSync(path.join(__dirname,'../../lib',file),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2020,jsx:ts.JsxEmit.ReactJSX}}).outputText,
       {exports,require:n=>n in mocks?mocks[n]:load(n.replace('./','')+'.ts'),navigator:{onLine:true},window:{setTimeout,clearTimeout,setInterval:()=>1,clearInterval:()=>{}},crypto:require('node:crypto').webcrypto,AbortController,fetch:async()=>({ok:true}),console});return exports;}
   const provider=load('offline-sync-provider.tsx').OfflineSyncProvider({children:null});
-  return {sync:options=>provider.value.syncNow(options),rows:()=>structuredClone(rows),snapshot:()=>snapshot,switchSession:(u,f)=>{authScope=JSON.stringify(["other",u,f]);authOwner={userId:u,farmId:f};},calls,successfulSyncs:()=>successfulSyncs,bootstrapCalls:()=>bootstrapCalls};
+  return {sync:options=>provider.value.syncNow(options),enqueue:provider.value.enqueue,rows:()=>structuredClone(rows),snapshot:()=>snapshot,switchSession:(u,f)=>{authScope=JSON.stringify(["other",u,f]);authOwner={userId:u,farmId:f};},calls,successfulSyncs:()=>successfulSyncs,bootstrapCalls:()=>bootstrapCalls};
 }
 function record(n,batch=7){return {operationId:`00000000-0000-4000-8000-${String(n).padStart(12,'0')}`,schemaVersion:1,entityType:'BATCH_EVENT',userId:1,farmId:2,batchId:batch,payload:{eventType:'BEHAVIOR_OBSERVATION',title:'Fixture'},occurredAt:'2026-11-22T03:00:00Z',queuedAt:'2026-11-22T03:00:01Z',sequence:n,status:'PENDING',attemptCount:0};}
 function response(body){return {results:body.operations.map(o=>({operationId:o.operationId,status:'APPLIED',serverId:42,serverTime:'2026-11-22T03:05:00Z',message:null}))};}

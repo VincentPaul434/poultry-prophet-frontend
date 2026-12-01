@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { batchEventApi } from "@/lib/api";
 import { shouldUseOfflineSnapshot } from "@/lib/api-client";
 import { useAuth } from "@/lib/auth-context";
+import { useConfirmedWrite } from "@/hooks/use-confirmed-write";
 import { useOfflineSync } from "@/lib/offline-sync-provider";
 import { newSecureUuid } from "@/lib/uuid";
 import { todayIso } from "@/lib/format";
@@ -116,17 +117,22 @@ export function useBatchEventReport(batchId: number | string, params: Record<str
 
 export function useCreateEvent(batchId: number | string) {
   const queryClient = useQueryClient();
+  const { isManager } = useAuth();
+  const confirm = useConfirmedWrite();
   const { enqueue } = useOfflineSync();
   return useMutation({
     networkMode: "always",
     mutationFn: async (body: CreateBatchEventRequest) => {
+      if (isManager) return confirm([batchId, body], ({ operationId, occurredAt }) =>
+        batchEventApi.create(batchId, { ...body, operationId, occurredAt: body.occurredAt ?? occurredAt }), body.operationId);
       const operationId = body.operationId ?? newSecureUuid();
       const occurredAt = body.occurredAt ?? new Date().toISOString();
+      const payload = { ...body, operationId, occurredAt };
       await enqueue({
         entityType: "BATCH_EVENT",
         batchId: Number(batchId),
         occurredAt,
-        payload: { ...body, operationId, occurredAt },
+        payload,
       });
       return { operationId };
     },

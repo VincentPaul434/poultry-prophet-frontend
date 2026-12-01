@@ -3,7 +3,6 @@
 import { useLocale as useDisplayLocale } from "@/components/locale-provider";
 
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
-import { SyncStatusIndicator } from "@/components/sync-status-indicator";
 import { SidebarTrigger } from "@/components/ui/sidebar";
 import { Button } from "@/components/ui/button";
 import { PoultryProphetMark } from "@/components/poultry-prophet-mark";
@@ -52,16 +51,13 @@ export function MobileAppHeader({ farmName, roleLabel, isManager, fullName, onPr
 
       <div
         data-testid="mobile-farm-identity"
-        className={cn("min-w-0 text-center", isManager ? "max-w-[calc(100%-12rem)]" : "w-full")}
+        className={cn("min-w-0 text-center", isManager ? "max-w-[calc(100%-7rem)]" : "w-full")}
       >
         <p className="truncate text-sm font-semibold leading-5 tracking-tight">{farmName}</p>
         <p className="truncate text-[11px] leading-4 text-muted-foreground">{roleLabel}</p>
       </div>
 
-      <div className={cn("flex items-center gap-1", isManager && "absolute right-2 top-1/2 -translate-y-1/2")}>
-        {isManager ? (
-          <SyncStatusIndicator compact iconOnly />
-        ) : (
+      {!isManager && <div className="flex items-center gap-1">
           <Button
             type="button"
             variant="outline"
@@ -76,8 +72,7 @@ export function MobileAppHeader({ farmName, roleLabel, isManager, fullName, onPr
               </AvatarFallback>
             </Avatar>
           </Button>
-        )}
-      </div>
+      </div>}
     </header>
   );
 }

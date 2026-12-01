@@ -339,20 +339,6 @@ async function mockReviewBackend(page: Page, profile: Profile, options: ReviewFi
   };
 }
 
-async function finalizeDeliveredSelection(page: Page) {
-  await expect.poll(() => page.evaluate(async () => {
-    const open = indexedDB.open("poultry-prophet-offline-v1");
-    const db = await new Promise<IDBDatabase>((resolve, reject) => { open.onsuccess = () => resolve(open.result); open.onerror = () => reject(open.error); });
-    try {
-      const read = db.transaction("outbox").objectStore("outbox").getAll();
-      return await new Promise<number>((resolve, reject) => { read.onsuccess = () => resolve(read.result.filter((row: {entityType: string}) => row.entityType === "SELECTION_SESSION").length); read.onerror = () => reject(read.error); });
-    } finally { db.close(); }
-  }), {timeout: 15_000}).toBe(0);
-  await page.reload();
-  await page.getByRole("button", { name: "Resume tally" }).click();
-  await page.getByRole("dialog", { name: "Selection tally" }).getByRole("button", { name: "Finalize outcome", exact: true }).click();
-}
-
 async function confirmCompleteReview(page: Page) {
   await page.getByRole("tab", { name: "Review & versions" }).click();
   await page.locator("#complete-review").click();
@@ -1225,7 +1211,6 @@ test.describe("Selection review decision flow", () => {
     await dialog.getByLabel("Selected", { exact: true }).fill("7");
     await dialog.getByLabel("Not selected", { exact: true }).fill("3");
     await dialog.getByRole("button", { name: "Finalize outcome" }).click();
-    await finalizeDeliveredSelection(page);
 
     await expect.poll(() => api.createdBody()).toMatchObject({ selectionReviewId: 44, evaluatedCount: 10, acceptedCount: 7, notAcceptedCount: 3, sessionNotes: null });
     await expect.poll(() => api.finalizedRequests()).toBe(1);
@@ -1249,7 +1234,6 @@ test.describe("Selection review decision flow", () => {
     await dialog.getByLabel("Not selected", { exact: true }).fill("3");
     await dialog.getByLabel(/notes|comments/i).fill("Selected birds for further review.");
     await dialog.getByRole("button", { name: "Finalize outcome" }).click();
-    await finalizeDeliveredSelection(page);
     await expect.poll(() => api.createdBody()).toMatchObject({ evaluatedCount: 10, acceptedCount: 7, notAcceptedCount: 3, sessionNotes: "Selected birds for further review." });
     await expect.poll(() => api.finalizedRequests()).toBe(1);
   });
@@ -1312,7 +1296,6 @@ test.describe("Selection review decision flow", () => {
     await dialog.getByLabel("Selected", { exact: true }).fill("7");
     await dialog.getByLabel("Not selected", { exact: true }).fill("3");
     await dialog.getByRole("button", { name: "Finalize outcome" }).click();
-    await finalizeDeliveredSelection(page);
     await expect.poll(() => api.createdBody()).toMatchObject({ selectionReviewId: 45, evaluatedCount: 10, acceptedCount: 7, notAcceptedCount: 3 });
     await expect(page.getByText("Tally recorded", { exact: true })).toBeVisible();
     await expect(page.getByRole("button", { name: "View tally" })).toBeVisible();
@@ -1570,11 +1553,11 @@ for (const version of [3, undefined]) test(`captures each resumed selection edit
     sessionNotes: null, operationId: creationId, supersedesSessionId: null, createdAt: "2026-11-18T09:00:00Z",
     updatedAt: "2026-11-18T09:00:00Z", finalizedAt: null, selectionReviewId: 44, sourceDataAcknowledged: false, version };
   await mockReviewBackend(page, { userId: 1, email: "manager@example.test", fullName: "Fixture Manager", role: "MANAGER", farmId: 1 }, { initialSessions: [session] });
-  const sent: Array<{ operationId: string; payload: Record<string, unknown> }> = [];
-  await page.route("**/api/backend/sync/v2/operations", route => {
-    const operations = route.request().postDataJSON().operations;
-    sent.push(...operations);
-    return route.fulfill({ json: { results: operations.map((item: {operationId: string}) => ({ operationId: item.operationId, status: "RETRYABLE", message: "Synthetic pending command" })) } });
+  const sent: Array<Record<string, unknown>> = [];
+  await page.route("**/api/backend/batches/2/selection-sessions/91", route => {
+    const payload = route.request().postDataJSON() as Record<string, unknown>;
+    sent.push(payload);
+    return route.fulfill({ json: { ...session, ...payload, id: 91, version: 4 } });
   });
   await page.goto("/batches/2/selection?reviewId=44");
   await page.getByRole("button", { name: "Resume tally" }).click();
@@ -1588,7 +1571,7 @@ for (const version of [3, undefined]) test(`captures each resumed selection edit
   await expect(dialog).toHaveCount(0);
   await expect.poll(() => sent.length, { timeout: 15_000 }).toBeGreaterThan(0);
   expect(sent[0].operationId).not.toBe(creationId);
-  expect(sent[0].payload).toMatchObject({ sessionId: 91, expectedVersion: 3, acceptedCount: 9, operationId: sent[0].operationId });
+  expect(sent[0]).toMatchObject({ expectedVersion: 3, acceptedCount: 9, operationId: sent[0].operationId });
 });
 
 test("finalizes an unchanged acknowledged selection draft without queuing another edit", async ({ page }) => {
@@ -1612,4 +1595,52 @@ test("finalizes an unchanged acknowledged selection draft without queuing anothe
   await expect.poll(() => api.finalizedRequests()).toBe(1);
   expect(queued).toHaveLength(0);
   expect(api.finalizedBody()).toEqual({ expectedVersion: 3 });
+});
+
+test("the manager saves sex counts on the server and sees no Sync History", async ({ page }) => {
+  const profile: Profile = { userId: 1, email: "manager@example.test", fullName: "Fixture Manager", role: "MANAGER", farmId: 1 };
+  await mockReviewBackend(page, profile);
+  await page.route("**/api/backend/batches/2/overview", route => route.fulfill({ json: { batch, latestIndicator: null, recentRecords: [], activeAlerts: [] } }));
+  let current = { id: 28, farmId: 1, batchId: 2, observedOn: "2026-01-10", populationAsOfObservation: 150,
+    maleCount: 70, femaleCount: 80, unclassifiedCount: 0, recordedBy: 1, status: "CURRENT", createdAt: "2026-01-10T08:00:00Z" };
+  const bodies: Array<Record<string, unknown>> = [];
+  const messages: number[] = [];
+  await page.route("**/api/backend/sync/v2/operations", route => {
+    messages.push(1);
+    return route.fulfill({ json: { results: [] } });
+  });
+  await page.route("**/api/backend/batches/2/sex-composition/context?*", route => route.fulfill({
+    json: { expectedPopulation: 150, currentRecordId: current.id, populationStatus: "VALID" },
+  }));
+  await page.route("**/api/backend/batches/2/sex-composition", route => {
+    if (route.request().method() === "GET") return route.fulfill({ json: current });
+    const body = route.request().postDataJSON();
+    bodies.push(body);
+    if (bodies.length === 1) return route.fulfill({ status: 503, json: { message: "Server temporarily unavailable" } });
+    current = { ...current, id: 29, maleCount: body.maleCount, femaleCount: body.femaleCount };
+    return route.fulfill({ json: current });
+  });
+  await page.goto("/batches/2");
+  await page.getByRole("button", { name: /edit sex composition: 70 male, 80 female/i }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("Male", { exact: true }).fill("75");
+  await dialog.getByLabel("Female", { exact: true }).fill("75");
+  await dialog.getByRole("button", { name: /save/i }).click();
+  await expect(dialog.getByText("Server temporarily unavailable")).toBeVisible();
+  await dialog.getByRole("button", { name: /save/i }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page.getByRole("button", { name: /edit sex composition: 75 male, 75 female/i })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Open sync history", exact: true })).toHaveCount(0);
+  expect(bodies).toHaveLength(2);
+  expect(bodies[1]).toEqual(bodies[0]);
+  expect(messages).toHaveLength(0);
+});
+
+test("the handler can still open Sync History from the mobile profile", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await mockReviewBackend(page, { userId: 2, email: "handler@example.test", fullName: "Fixture Handler", role: "HANDLER", farmId: 1 });
+  await page.goto("/batches/2");
+  await page.getByRole("button", { name: "Open profile menu" }).click();
+  await page.getByRole("button", { name: "Sync history", exact: true }).click();
+  await expect(page.getByRole("dialog", { name: "Sync history" })).toBeVisible();
 });
