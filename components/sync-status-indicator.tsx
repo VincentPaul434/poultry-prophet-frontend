@@ -276,7 +276,7 @@ export function SyncStatusIndicator({ compact = false, iconOnly = false, handler
         open={historyOpen}
         onOpenChange={setHistoryOpen}
         snapshot={snapshot}
-        onSyncNow={syncNow}
+        onSyncNow={() => syncNow({ retryWaiting: true })}
         onReviewIssues={reviewIssues}
         hasArchivedCopies={archivedCopies.length > 0}
       />

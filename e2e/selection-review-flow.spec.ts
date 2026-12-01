@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import type { SelectionReviewIncubation } from "../lib/types";
+import type { SelectionReviewHealthEvent, SelectionReviewIncubation } from "../lib/types";
 
 test.use({ serviceWorkers: "block" });
 
@@ -81,7 +81,7 @@ function reportPayload(incubation: SelectionReviewIncubation | null = null) {
       sourceEventCount: 0,
       categoryCounts: {},
     },
-    healthEvents: [],
+    healthEvents: [] as SelectionReviewHealthEvent[],
     productUse: [],
     incubation,
     finance: {

@@ -49,9 +49,9 @@ const severityConfig: Record<Severity, { label: string; cls: string }> = {
   CRITICAL: { label: "Critical", cls: "border-destructive/30 bg-destructive/5 text-destructive" },
 };
 
-function AlertItem({ batchId, alert, canAck }: { batchId: number; alert: Alert; canAck: boolean }) {
+function AlertItem({ alert, canAck }: { alert: Alert; canAck: boolean }) {
   const { display: displayText } = useDisplayLocale();
-  const acknowledge = useAcknowledgeAlert(batchId);
+  const acknowledge = useAcknowledgeAlert();
   const cfg = severityConfig[alert.severity];
   return (
     <div className={cn("rounded-xl border p-3", cfg.cls)}>
@@ -64,10 +64,10 @@ function AlertItem({ batchId, alert, canAck }: { batchId: number; alert: Alert; 
           </div>
           <p className="text-sm leading-snug">{alert.message}</p>
           {canAck && (
-            <Button size="sm" variant="outline" className="mt-1 h-10 w-full rounded-lg text-sm font-semibold" disabled={acknowledge.isPending}
+            <Button size="sm" variant="outline" className="mt-1 min-h-11 w-full rounded-lg text-sm font-semibold" disabled={acknowledge.isPending}
               onClick={() => acknowledge.mutateAsync({ id: alert.id }).then(() => toast.success("Alert acknowledged")).catch((err) => toast.error(err instanceof ApiError ? err.message : "Failed"))}>
               {acknowledge.isPending && <Loader2 className="size-3 animate-spin" />}
-              {displayText("Mark as seen")}</Button>
+              {displayText("Acknowledge")}</Button>
           )}
         </div>
       </div>
@@ -202,7 +202,7 @@ export default function BatchDetailPage({ params }: { params: Promise<{ batchId:
                 </div>
                 <div className="mt-2 flex flex-wrap items-center gap-2">
                   <Badge variant={batch.status === "ACTIVE" ? "default" : "secondary"}>{batch.status}</Badge>
-                  {activeAlerts.length > 0 && <Badge variant="outline" className="border-warning-border bg-warning-muted text-warning-ink"><AlertTriangle className="size-3" />{activeAlerts.length} {displayText("alert")}{activeAlerts.length === 1 ? "" : "s"}</Badge>}
+                  {activeAlerts.length > 0 && <Badge render={<a href="#batch-alerts" />} variant="outline" className="min-h-9 border-warning-border bg-warning-muted text-warning-ink hover:underline"><AlertTriangle className="size-3" aria-hidden="true" />{activeAlerts.length} {displayText("alert")}{activeAlerts.length === 1 ? "" : "s"}</Badge>}
                 </div>
                 {batch.populationStatus === "RECONCILIATION_REQUIRED" && (
                   <div className="mt-3 flex flex-wrap items-center gap-2 rounded-xl border border-warning-border bg-warning-muted px-3 py-2">
@@ -308,7 +308,7 @@ export default function BatchDetailPage({ params }: { params: Promise<{ batchId:
           </section>
         </main>
 
-          {activeAlerts.length > 0 && <aside className="min-w-0 rounded-3xl border bg-card p-4 shadow-sm"><h3 className="mb-3 flex items-center gap-2 font-bold"><span className="flex size-8 items-center justify-center rounded-lg bg-warning-muted text-warning-ink"><AlertTriangle className="size-4" /></span>{activeAlerts.length} {displayText("active alert")}{activeAlerts.length !== 1 ? "s" : ""}</h3><div className="space-y-2">{activeAlerts.map((alert) => <AlertItem key={alert.id} batchId={batch.id} alert={alert} canAck={isManager} />)}</div></aside>}
+          {activeAlerts.length > 0 && <aside id="batch-alerts" tabIndex={-1} aria-labelledby="batch-alerts-heading" className="min-w-0 scroll-mt-4 rounded-3xl border bg-card p-4 shadow-sm"><h3 id="batch-alerts-heading" className="mb-3 flex items-center gap-2 font-bold"><span className="flex size-8 items-center justify-center rounded-lg bg-warning-muted text-warning-ink"><AlertTriangle className="size-4" /></span>{activeAlerts.length} {displayText("active alert")}{activeAlerts.length !== 1 ? "s" : ""}</h3><div className="space-y-2">{activeAlerts.map((alert) => <AlertItem key={alert.id} alert={alert} canAck={isManager} />)}</div></aside>}
         </div>
       </section>
       <ProductHistorySheet

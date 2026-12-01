@@ -65,7 +65,7 @@ interface EnqueueInput {
 interface OfflineSyncContextValue {
   snapshot: SyncSnapshot;
   enqueue: (input: EnqueueInput) => Promise<{ operationId: string }>;
-  syncNow: () => Promise<void>;
+  syncNow: (options?: { retryWaiting?: boolean }) => Promise<void>;
   retryIssues: () => Promise<void>;
 }
 
@@ -230,7 +230,7 @@ export function OfflineSyncProvider({ children }: { children: ReactNode }) {
     }
   }, [isAuthenticated, user]);
 
-  const syncNow = useCallback(async () => {
+  const syncNow = useCallback(async ({ retryWaiting = false } = {}) => {
     if (runRef.current) return runRef.current;
     const run = (async () => {
       if (isLoading) return;
@@ -256,7 +256,10 @@ export function OfflineSyncProvider({ children }: { children: ReactNode }) {
         return;
       }
       if (scopeRef.current !== scope) return;
-      if (Date.now() - bootstrapAtRef.current > 5 * 60_000) {
+      const queued = await refresh();
+      if (scopeRef.current !== scope || getSessionScope() !== sessionScope) return;
+      // A full farm download can time out. It must never delay queued records.
+      if (!queued.some(item => pendingStatuses([item.status])) && Date.now() - bootstrapAtRef.current > 5 * 60_000) {
         if (await hydrateOfflineBootstrap()) bootstrapAtRef.current = Date.now();
       }
 
@@ -269,7 +272,9 @@ export function OfflineSyncProvider({ children }: { children: ReactNode }) {
       let failureConnection: SyncConnection | null = null;
       while (scopeRef.current === scope && !isAuthRequired()) {
         const owner = newSecureUuid();
-        const selected = await claimOutboxOperations(user.userId, user.farmId, owner, Date.now(), LEASE_MS);
+        const selected = await claimOutboxOperations(user.userId, user.farmId, owner, Date.now(), LEASE_MS, retryWaiting);
+        // Skip the timer once for a manual request. A new failure gets its normal delay.
+        retryWaiting = false;
         if (selected.length === 0) break;
         setSnapshot((current) => ({ ...current, connection: "SYNCING", syncingCount: selected.length }));
         const renewal = window.setInterval(() => {
@@ -302,9 +307,11 @@ export function OfflineSyncProvider({ children }: { children: ReactNode }) {
           if (candidates.length) {
             try {
               const cached = await getOfflineBootstrap(user.userId, user.farmId);
+              const selectionOnly = candidates.every(item => item.entityType === "SELECTION_SESSION" || item.entityType === "SELECTION_SESSION_UPDATE");
+              const scoped = cached?.role === user.role || (!cached && selectionOnly);
               await reconcileAcknowledgedCommands(candidates, response.results, owner,
                 { userId: user.userId, farmId: user.farmId, role: user.role }, {
-                  snapshot: operations => offlineApi.reconcileSnapshot(operations, sessionScope, cached?.role === user.role),
+                  snapshot: operations => offlineApi.reconcileSnapshot(operations, sessionScope, scoped),
                   current: () => scopeRef.current === scope && getSessionScope() === sessionScope && !isAuthRequired(),
                   commit: commitAcknowledgedOfflineSnapshot,
                 });
@@ -318,7 +325,6 @@ export function OfflineSyncProvider({ children }: { children: ReactNode }) {
                 lastErrorCode: "SNAPSHOT_PENDING", lastErrorMessage: "The record was acknowledged, but the offline data still needs to refresh.",
                 leaseOwner: undefined, leaseUntil: undefined,
               })));
-              failureConnection = "SERVER_UNREACHABLE";
             }
           }
           for (const item of selected) {

@@ -645,3 +645,32 @@ test("an aborted queue commit reports unsaved and preserves earlier records", as
   expect(result.error).toMatch(/abort/i);
   expect(result.after).toEqual(result.before);
 });
+
+test("a scoped selection confirmation works before the farm-wide offline cache is loaded", async ({ context }) => {
+  await context.route("http://offline.test/**", (route) => route.fulfill({ contentType: "text/html", body: "<html></html>" }));
+  const page = await context.newPage();
+  await loadDatabase(page);
+  const result = await page.evaluate(async () => {
+    const db = (window as unknown as { offlineDb: {
+      putOutboxOperation: (value: object) => Promise<void>;
+      claimOutboxOperations: (user: number, farm: number, owner: string, now: number, lease: number) => Promise<object[]>;
+      commitAcknowledgedOfflineSnapshot: (rows: object[], owner: string, data: object, reviews: object, sessions: object, start: number, batches: number[]) => Promise<boolean>;
+      listOutbox: (user: number, farm: number) => Promise<unknown[]>;
+      getSyncHistory: (user: number, farm: number) => Promise<{ status: string }[]>;
+      getOfflineBootstrap: (user: number, farm: number) => Promise<object | null>;
+      getSelectionSessionSnapshot: (user: number, farm: number, batch: number) => Promise<{ id: number }[] | null>;
+    } }).offlineDb;
+    const operationId = "00000000-0000-4000-8000-000000000010";
+    const at = new Date().toISOString();
+    await db.putOutboxOperation({ operationId, schemaVersion: 1, userId: 1, farmId: 2, batchId: 16,
+      entityType: "SELECTION_SESSION", occurredAt: at, queuedAt: at, payload: { operationId } });
+    const rows = await db.claimOutboxOperations(1, 2, "owner", Date.now(), 60_000);
+    const batch = { id: 16 };
+    const data = { userId: 1, farmId: 2, role: "MANAGER", batches: [batch], dashboard: [{ batch }],
+      products: [], tasks: [], overviews: { 16: { batch } }, vaccinationPlans: { 16: [] }, events: { 16: [] }, inputs: { 16: [] } };
+    const committed = await db.commitAcknowledgedOfflineSnapshot(rows, "owner", data, { 16: {} }, { 16: [{ id: 10 }] }, Date.now(), [16]);
+    return { committed, queued: (await db.listOutbox(1, 2)).length, history: (await db.getSyncHistory(1, 2))[0]?.status,
+      farmCache: await db.getOfflineBootstrap(1, 2), selection: (await db.getSelectionSessionSnapshot(1, 2, 16))?.[0]?.id };
+  });
+  expect(result).toEqual({ committed: true, queued: 0, history: "SYNCED", farmCache: null, selection: 10 });
+});

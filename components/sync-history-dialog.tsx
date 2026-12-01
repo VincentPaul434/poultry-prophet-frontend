@@ -118,6 +118,7 @@ export function SyncHistoryDialog({
                   )}
                 </div>
                 {entry.status === "FAILED" && <p className="text-xs text-destructive">{entry.lastErrorMessage || t("sync.failedHint")}</p>}
+                {entry.status === "PENDING" && entry.lastErrorMessage && <p className="text-xs text-muted-foreground">{displayText(entry.lastErrorMessage)}</p>}
               </li>
             ))}
           </ul>

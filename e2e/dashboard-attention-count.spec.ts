@@ -3,19 +3,19 @@ import { expect, test, type Page } from "@playwright/test";
 test.use({ serviceWorkers: "block", viewport: { width: 320, height: 721 } });
 test.setTimeout(90_000);
 
-async function openDashboard(page: Page, origin: string) {
-  const profile = { userId: 8, farmId: 1, role: "HANDLER", email: "handler@example.test", fullName: "Fixture Handler" };
+async function openDashboard(page: Page, origin: string, manager = false) {
+  const profile = { userId: 8, farmId: 1, role: manager ? "MANAGER" : "HANDLER", email: "worker@example.test", fullName: "Fixture User" };
   const items = Array.from({ length: 7 }, (_, index) => {
     const batch = {
       id: index + 1, farmId: 1, name: `Fixture batch ${index + 1}`, initialPopulation: 30,
-      currentPopulation: 25, populationStatus: "VALID", populationWarning: null,
+      currentPopulation: 25, populationStatus: manager && index === 1 ? "RECONCILIATION_REQUIRED" : "VALID", populationWarning: null,
       startDate: "2026-11-01", hatchDate: "2026-11-01", farmEntryDate: "2026-11-01",
       bloodline: "Fixture", source: null, stageId: 1, stageName: "Brooding", stageAuto: true,
       status: "ACTIVE", handlerUserIds: [8], createdAt: "2026-11-01T00:00:00Z",
     };
     return { batch, summary: {
       healthRelatedDeaths: 0, accidentalDeaths: 0, totalDeaths: 0, recordedHealthEvents: 0,
-      activeAlertCount: index === 6 ? 1 : 0, highestActiveAlertSeverity: index === 6 ? "WARNING" : null,
+      activeAlertCount: index === (manager ? 0 : 6) ? 1 : 0, highestActiveAlertSeverity: index === (manager ? 0 : 6) ? "WARNING" : null,
       lastEventDate: null, finance: null, tasks: { open: 0, overdue: 0 },
     } };
   });
@@ -35,11 +35,24 @@ async function openDashboard(page: Page, origin: string) {
     if (!url.pathname.startsWith("/api/backend/")) return ["GET", "HEAD"].includes(request.method()) ? route.continue() : route.abort("blockedbyclient");
     const path = url.pathname.slice("/api/backend".length);
     if (path === "/auth/refresh" && request.method() === "POST") return route.fulfill({ json: { ...profile, token: "fixture-token" } });
+    if (manager && path === "/alerts/1/acknowledge" && request.method() === "POST") {
+      alerts[0].acknowledged = true;
+      items[0].summary.activeAlertCount = 0;
+      items[0].summary.highestActiveAlertSeverity = null;
+      return route.fulfill({ json: alerts[0] });
+    }
     if (request.method() !== "GET") return route.abort("blockedbyclient");
+    if (path === "/batches/1/overview") return route.fulfill({ json: {
+      batch: items[0].batch, latestIndicator: null, recentRecords: [],
+      activeAlerts: alerts.filter(alert => alert.batchId === 1 && !alert.acknowledged),
+    } });
     if (path === "/batches/dashboard") return route.fulfill({ json: items });
     if (path === "/farm") return route.fulfill({ json: { id: 1, name: "Fixture farm", location: null, description: null } });
     if (path === "/alerts") return route.fulfill({ json: alerts });
-    if (path === "/alerts/page") return route.fulfill({ json: { items: alerts, page: 0, size: 20, totalItems: alerts.length, totalPages: 1, hasNext: false, hasPrevious: false } });
+    if (path === "/alerts/page") {
+      const visible = url.searchParams.get("activeOnly") === "true" ? alerts.filter(alert => !alert.acknowledged) : alerts;
+      return route.fulfill({ json: { items: visible, page: 0, size: 20, totalItems: visible.length, totalPages: 1, hasNext: false, hasPrevious: false } });
+    }
     const targetBatch = items.find(item => path === `/batches/${item.batch.id}`);
     if (targetBatch) return route.fulfill({ json: targetBatch.batch });
     if (path === "/batches" || path === "/batches/archived" || path === "/incubation-cycles/attention" || path === "/invites/pending") return route.fulfill({ json: [] });
@@ -83,4 +96,19 @@ test("View batch clears the alerts badge for that batch and leaves another batch
   await expect(badge).toHaveText("1");
   await page.reload();
   await expect(badge).toHaveText("1");
+});
+
+
+test("acknowledging inside the batch updates Needs action and preserves a count issue", async ({ page, baseURL }) => {
+  const attention = await openDashboard(page, new URL(baseURL!).origin, true);
+  await attention.getByRole("link", { name: "Fixture batch 1", exact: true }).click();
+  await page.getByRole("link", { name: "1 alert", exact: true }).click();
+  const alerts = page.getByRole("complementary", { name: "1 active alert" });
+  await expect(alerts.getByText("Fixture alert 1")).toBeVisible();
+  await alerts.getByRole("button", { name: "Acknowledge", exact: true }).click();
+  await expect(alerts).toHaveCount(0);
+  await page.getByRole("button", { name: "Back to dashboard" }).click({ timeout: 10_000 });
+  await expect(attention.getByRole("link", { name: "Fixture batch 1", exact: true })).toHaveCount(0);
+  await expect(page.getByRole("link", { name: "Fixture batch 1", exact: true })).toBeVisible();
+  await expect(attention.getByRole("link", { name: "Fixture batch 2", exact: true })).toBeVisible();
 });
