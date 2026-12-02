@@ -350,8 +350,10 @@ async function backgroundSettle(db, item, owner, patch, result, requestStartedAt
       const same = value => value.userId === item.userId && value.farmId === item.farmId;
       const prefix = `review:${farmKey}:`;
       if ([...batchRows.filter(same), ...overviews.filter(same), ...events.filter(same), ...sessions.filter(same),
-          ...meta.filter(value => value.key.startsWith(prefix)), dashboard, product, field].some(value =>
-            value?.savedAt && Date.parse(value.savedAt) >= requestStartedAt)) {
+          ...meta.filter(value => value.key.startsWith(prefix)), dashboard, product].some(value =>
+            value && (value.requestedAt ?? Date.parse(value.savedAt)) >= requestStartedAt)
+          || (field && Math.max(field.bootstrapRequestedAt ?? Date.parse(field.savedAt),
+            field.tasksRequestedAt ?? Date.parse(field.savedAt)) >= requestStartedAt)) {
         tx.abort(); await done.catch(() => {}); throw new Error("A newer local snapshot needs reconciliation");
       }
       const savedAt = new Date().toISOString(), scope = { userId: item.userId, farmId: item.farmId, savedAt };

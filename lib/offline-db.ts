@@ -767,12 +767,24 @@ export async function commitAcknowledgedOfflineSnapshot(
     requestResult(tx.objectStore(META_STORE).getAll()) as Promise<Array<{ key: string; savedAt?: string; entries?: SyncHistoryEntry[] }>>,
     requestResult(tx.objectStore(SELECTION_SESSION_STORE).getAll()) as Promise<StoredSelectionSessionSnapshot[]>,
   ]);
-  const changedAfterStart = (row: { savedAt?: string } | undefined) => !!row?.savedAt && Date.parse(row.savedAt) >= requestStartedAt;
+  // Cache reads that started before the acknowledgement can finish during its network request.
+  // Only newer requests for data this transaction actually replaces can supersede it.
+  const touched = scopedBatchIds === undefined ? null : new Set(scopedBatchIds);
+  const includesBatch = (id: number) => !touched || touched.has(id);
+  const changedAfterStart = (row: { requestedAt?: number; savedAt?: string } | undefined) =>
+    snapshotIsNewerOrEqual(row, requestStartedAt);
+  const fieldRequest = fieldRow && Math.max(fieldRow.bootstrapRequestedAt ?? Date.parse(fieldRow.savedAt),
+    fieldRow.tasksRequestedAt ?? Date.parse(fieldRow.savedAt));
   const sameScope = (row: { userId: number; farmId: number }) => row.userId === first.userId && row.farmId === first.farmId;
   const reviewPrefix = `review:${first.userId}:${first.farmId}:`;
   if (claimed.some(item => !item || item.status !== "SYNCING" || item.leaseOwner !== owner)
-    || [...batchRows.filter(sameScope), ...overviewRows.filter(sameScope), ...eventRows.filter(sameScope), ...sessionRows.filter(sameScope),
-      ...metaRows.filter(row => row.key.startsWith(reviewPrefix)), productRow, dashboardRow, fieldRow].some(changedAfterStart)) {
+    || (fieldRequest !== undefined && fieldRequest >= requestStartedAt)
+    || [...batchRows.filter(row => sameScope(row) && includesBatch(row.batch.id)),
+      ...overviewRows.filter(row => sameScope(row) && includesBatch(row.batchId)),
+      ...eventRows.filter(row => sameScope(row) && includesBatch(row.batchId)),
+      ...sessionRows.filter(row => sameScope(row) && sessions[String(row.batchId)] !== undefined),
+      ...metaRows.filter(row => row.key.startsWith(reviewPrefix) && includesBatch(Number(row.key.slice(reviewPrefix.length).split(":")[0]))),
+      productRow, dashboardRow].some(changedAfterStart)) {
     await done;
     return false;
   }
