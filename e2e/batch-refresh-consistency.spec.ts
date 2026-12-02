@@ -110,7 +110,7 @@ for (const role of ["HANDLER", "MANAGER"] as const) test(`${role}: pending death
   expect(state.sent).toEqual([]);
   await page.getByRole("link", { name: "October Load Hatch", exact: true }).click();
   await expect(page.getByText("200 / 200", { exact: true })).toBeVisible();
-  await expect(page.getByText("Waiting to sync", { exact: true })).toBeVisible();
+  await expect(page.getByText("Saved on phone", { exact: true })).toBeVisible();
   await context.setOffline(true);
   await page.evaluate(() => window.dispatchEvent(new Event("offline")));
   await expect(page.getByRole("button", { name: "Refresh", exact: true })).toBeDisabled();

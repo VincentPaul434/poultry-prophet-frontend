@@ -405,11 +405,11 @@ test.describe("Record batch picker", () => {
       await dialog.getByPlaceholder("What did you see?").fill("Queued behavior fixture");
       await dialog.getByRole("button", { name: "Save behavior note" }).click();
       const row = page.getByText("Queued behavior fixture", { exact: false }).locator("..");
-      await expect(row).toContainText("Pending sync");
+      await expect(row).toContainText("Saved on phone");
       await context.setOffline(false);
       await expect.poll(() => synced.length, { timeout: 20_000 }).toBe(1);
       await expect(row).toHaveCount(1);
-      await expect(row).not.toContainText("Pending sync");
+      await expect(row).toContainText("Synced");
     } finally {
       releaseReads();
     }
@@ -459,7 +459,7 @@ test.describe("Record batch picker", () => {
     await expect(page.getByRole("button", { name: "Behavior observed" })).toBeVisible();
     await expect(page.getByRole("heading", { name: "Recent activity" })).toBeVisible();
     await expect(page.getByText("20 birds")).toBeVisible();
-    await expect(page.getByText("Pending sync")).toBeVisible();
+    await expect(page.getByText("Saved on phone")).toBeVisible();
 
     const dimensions = await page.evaluate(() => ({
       documentWidth: document.documentElement.scrollWidth,

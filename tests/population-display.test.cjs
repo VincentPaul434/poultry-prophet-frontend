@@ -23,6 +23,13 @@ test('pending death notices exclude other owners and rejected changes and dedupl
   assert.deepEqual(JSON.parse(JSON.stringify(pendingPopulation(rows, 1, 2, 35))), { pendingRecords: 1, deaths: 50, issues: 2 });
 });
 
+test('found-dead causes contribute one pending death count per record while missing birds remain other losses', () => {
+  const types = ['DEATH_UNDER_INVESTIGATION', 'DEATH_SUSPECTED_PREDATION', 'DEATH_CONFIRMED_PREDATION', 'SUSPECTED_PREDATION', 'MISSING'];
+  const rows = types.map(type => row({ operationId: type, payload: { eventType: type, affectedCount: 3 } }));
+  rows.push(rows[0]);
+  assert.deepEqual(JSON.parse(JSON.stringify(pendingPopulation(rows, 1, 2, 35))), { pendingRecords: 5, deaths: 9, issues: 0 });
+});
+
 for (const confirmed of [200, 150]) test(`offline cards and detail retain ${confirmed} confirmed birds despite an uncertain 50-death acknowledgement`, async () => {
   const batch = { id: 35, initialPopulation: 200, currentPopulation: confirmed };
   const hooks = load('hooks/use-batches.ts', {

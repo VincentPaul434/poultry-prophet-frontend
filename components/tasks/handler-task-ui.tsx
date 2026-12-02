@@ -3,6 +3,7 @@
 import { useState, type KeyboardEvent } from "react";
 import { CheckCircle2, ChevronRight } from "lucide-react";
 import type { HandlerTask } from "@/lib/types";
+import { TaskDeliveryStatus } from "@/components/record-delivery-status";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -51,7 +52,7 @@ export function HandlerTaskRow({ task, batchName, onOpen }: { task: HandlerTask;
           <div className="flex flex-wrap items-center gap-2">
             <h2 className="font-semibold leading-snug">{task.title}</h2>
             {urgent && <Badge variant="destructive">{task.priority === "URGENT" ? "Urgent" : "High priority"}</Badge>}
-            {task.pendingSync && <Badge variant="outline">{t("tasks.handlerPending")}</Badge>}
+            <TaskDeliveryStatus task={task} />
           </div>
           <p className="flex flex-wrap gap-x-2 gap-y-1 text-xs text-muted-foreground">
             <span>{batchName}</span>
@@ -104,7 +105,11 @@ export function HandlerTaskDetailDialog({
             {completed && task.completedAt && <div><dt className="text-xs text-muted-foreground">{display("Completed")}</dt><dd className="font-medium"><time dateTime={task.completedAt}>{formatTaskCompletedAt(task.completedAt)}</time></dd></div>}
           </dl>
           {!completed && task.sourceType !== "VACCINATION_PLAN" && <div className="space-y-2"><Label htmlFor="task-completion-message">{t("tasks.completionMessage")}</Label><Textarea id="task-completion-message" value={note} onChange={(event) => setNote(event.target.value)} placeholder={t("tasks.completionMessagePlaceholder")} maxLength={2000} rows={3} /></div>}
-          {task.pendingSync && <p className="rounded-xl border border-warning-border bg-warning-muted/60 px-3 py-2 text-sm text-warning-ink">{t("tasks.handlerPendingHint")}</p>}
+          {completed && task.completionNote?.trim() && <div className="space-y-1 rounded-xl border bg-muted/20 p-3">
+            <p className="text-xs font-semibold text-muted-foreground">{t("tasks.yourMessage")}</p>
+            <p className="whitespace-pre-wrap break-words text-sm">{task.completionNote}</p>
+          </div>}
+          <TaskDeliveryStatus task={task} />
         </div>
         <DialogFooter>
           <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>{t(completed ? "common.close" : "common.cancel")}</Button>

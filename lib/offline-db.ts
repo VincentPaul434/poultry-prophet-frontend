@@ -447,6 +447,9 @@ export async function getQueuedPopulationDelta(userId: number, farmId: number, b
   const operations = await listOutbox(userId, farmId);
   const signs: Record<string, number> = {
     MORTALITY: -1,
+    DEATH_UNDER_INVESTIGATION: -1,
+    DEATH_SUSPECTED_PREDATION: -1,
+    DEATH_CONFIRMED_PREDATION: -1,
     HEALTH_DEATH: -1,
     ACCIDENTAL_DEATH: -1,
     SUSPECTED_PREDATION: -1,
@@ -1026,7 +1029,10 @@ export async function saveBatchEventSnapshot(userId: number, farmId: number, bat
   const existing = await requestResult(store.get(key)) as StoredBatchEventSnapshot | undefined;
   if (snapshotIsNewerOrEqual(existing, requestStartedAt)) { await transactionDone(tx); return false; }
   const merged = new Map<number, BatchEvent>();
-  for (const event of [...(existing?.events ?? []), ...events]) merged.set(event.id, event);
+  for (const event of [...(existing?.events ?? []), ...events]) {
+    const cached = merged.get(event.id);
+    if ((event.deathCauseRevision ?? 0) >= (cached?.deathCauseRevision ?? 0)) merged.set(event.id, event);
+  }
   const combined = [...merged.values()]
     .sort(compareBatchEvents)
     .slice(0, 200);

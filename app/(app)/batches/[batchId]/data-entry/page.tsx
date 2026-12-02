@@ -13,6 +13,8 @@ import { LOGGING_ORIGINS, parseLoggingOrigin } from "@/lib/logging-navigation";
 import { farmBatchAgeDays, shiftCalendarDate, todayIso } from "@/lib/format";
 import { Skeleton } from "@/components/ui/skeleton";
 import { PageBackLink } from "@/components/page-back-link";
+import { DeathCauseEditor } from "@/components/death-cause-editor";
+import { deathCauseFor, displayEventTitle } from "@/lib/death-cause";
 import { BatchLogSection, EventTimeline } from "@/components/batch-log-section";
 import { useLocale } from "@/components/locale-provider";
 import { Button } from "@/components/ui/button";
@@ -24,6 +26,7 @@ import { TableEmptyState } from "@/components/table-empty-state";
 import type { BatchEvent, EventType } from "@/lib/types";
 
 const EVENT_TYPES: EventType[] = [
+  "DEATH_UNDER_INVESTIGATION", "DEATH_SUSPECTED_PREDATION", "DEATH_CONFIRMED_PREDATION",
   "MORTALITY", "HEALTH_DEATH", "ACCIDENTAL_DEATH", "SUSPECTED_PREDATION", "CONFIRMED_PREDATION",
   "MISSING", "FOUND_RETURNED", "TRANSFER_OUT", "TRANSFER_IN", "SALE", "CULLING", "COUNT_CORRECTION",
   "HEALTH_CONCERN", "VACCINE_MEDICINE", "BEHAVIOR_OBSERVATION",
@@ -94,7 +97,7 @@ function updateEventUrl(
 }
 
 function eventLabel(value: string) {
-  return value.replaceAll("_", " ").toLowerCase().replace(/(^|\s)\S/g, (character) => character.toUpperCase());
+  return deathCauseFor(value)?.title ?? value.replaceAll("_", " ").toLowerCase().replace(/(^|\s)\S/g, (character) => character.toUpperCase());
 }
 
 
@@ -207,7 +210,7 @@ function EventHistoryPageContent({
       )}
 
       {/* Manager analytics and event list; handlers retain the offline field timeline. */}
-      {isManager ? <ManagerEventReport batchId={batchId} /> : <section className="space-y-3">
+      {isManager ? <ManagerEventReport batchId={batchId} readOnly={batch?.status !== "ACTIVE"} /> : <section className="space-y-3">
         <div className="flex items-end justify-between gap-3">
           <h2 className="text-xs font-bold uppercase tracking-[0.16em] text-muted-foreground">{t("record.recentActivity")}</h2>
           <span className="shrink-0 text-xs font-semibold tabular-nums text-muted-foreground">{events ? `${events.length} ${t("record.recordsCount")}` : ""}</span>
@@ -222,7 +225,7 @@ function EventHistoryPageContent({
             <Button type="button" size="sm" variant="outline" onClick={() => void refetch()}>{t("record.tryAgain")}</Button>
           </div>
         ) : (
-          <EventTimeline events={events ?? []} />
+          <EventTimeline events={events ?? []} readOnly={batch?.status !== "ACTIVE"} />
         )}
       </section>}
 
@@ -230,9 +233,9 @@ function EventHistoryPageContent({
   );
 }
 
-function ManagerEventReport({ batchId }: { batchId: string }) {
+function ManagerEventReport({ batchId, readOnly }: { batchId: string; readOnly: boolean }) {
   const { display: displayText } = useDisplayLocale();
-  const [selected, setSelected] = useState<BatchEvent | null>(null);
+  const [openedEvent, setSelected] = useState<BatchEvent | null>(null);
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
@@ -252,6 +255,8 @@ function ManagerEventReport({ batchId }: { batchId: string }) {
   const records = useBatchEventPage(batchId, { ...commonParams, page: filters.page, size: 20 });
   const data = report.data;
   const rows = records.data?.items ?? [];
+  const currentRow = rows.find((row) => row.id === openedEvent?.id);
+  const selected = currentRow && (currentRow.deathCauseRevision ?? 0) >= (openedEvent?.deathCauseRevision ?? 0) ? currentRow : openedEvent;
 
   const activeFilterCount = Number(filters.period !== "30d") + Number(filters.type !== "ALL") + Number(filters.handlerId !== "ALL") + Number(filters.concern !== "ALL") + Number(filters.populationOnly);
   const hasActiveFilters = activeFilterCount > 0 || Boolean(filters.search.trim());
@@ -279,7 +284,7 @@ function ManagerEventReport({ batchId }: { batchId: string }) {
               <NativeSelect aria-label={displayText("Filter event period")} className="w-full" selectClassName="min-h-11" value={filters.period} onChange={(event) => updateEventUrl(router, pathname, searchParams, { period: event.target.value as EventFilterState["period"], page: 0 })}><option value="7d">{displayText("Last 7 days")}</option><option value="30d">{displayText("Last 30 days")}</option><option value="90d">{displayText("Last 90 days")}</option><option value="custom">{displayText("Custom range")}</option></NativeSelect>
             </label>
             {filters.period === "custom" && <div className="grid grid-cols-1 gap-4 sm:grid-cols-2"><label className="grid gap-2 text-sm font-medium">{displayText("Start date")}<Input aria-label={displayText("Event report start date")} type="date" value={filters.start ?? ""} onChange={(event) => updateEventUrl(router, pathname, searchParams, { start: event.target.value, page: 0 })} className="min-h-11" /></label><label className="grid gap-2 text-sm font-medium">{displayText("End date")}<Input aria-label={displayText("Event report end date")} type="date" value={filters.end ?? ""} onChange={(event) => updateEventUrl(router, pathname, searchParams, { end: event.target.value, page: 0 })} className="min-h-11" /></label></div>}
-            <label className="grid gap-2 text-sm font-medium">{displayText("Event type")}<NativeSelect aria-label={displayText("Filter event type")} className="w-full" selectClassName="min-h-11" value={filters.type} onChange={(event) => updateEventUrl(router, pathname, searchParams, { type: event.target.value as EventFilterState["type"], page: 0 })}><option value="ALL">{displayText("All event types")}</option>{EVENT_TYPES.map((type) => <option key={type} value={type}>{eventLabel(type)}</option>)}</NativeSelect></label>
+            <label className="grid gap-2 text-sm font-medium">{displayText("Event type")}<NativeSelect aria-label={displayText("Filter event type")} className="w-full" selectClassName="min-h-11" value={filters.type} onChange={(event) => updateEventUrl(router, pathname, searchParams, { type: event.target.value as EventFilterState["type"], page: 0 })}><option value="ALL">{displayText("All event types")}</option>{EVENT_TYPES.map((type) => <option key={type} value={type}>{displayText(eventLabel(type))}</option>)}</NativeSelect></label>
             <label className="grid gap-2 text-sm font-medium">{displayText("Handler")}<NativeSelect aria-label={displayText("Filter event handler")} className="w-full" selectClassName="min-h-11" value={filters.handlerId} onChange={(event) => updateEventUrl(router, pathname, searchParams, { handlerId: event.target.value, page: 0 })}><option value="ALL">{displayText("All handlers")}</option>{(handlers ?? []).map((handler) => <option key={handler.id} value={handler.id}>{handler.fullName}</option>)}</NativeSelect></label>
             <label className="grid gap-2 text-sm font-medium">{displayText("Concern level")}<NativeSelect aria-label={displayText("Filter concern level")} className="w-full" selectClassName="min-h-11" value={filters.concern} onChange={(event) => updateEventUrl(router, pathname, searchParams, { concern: event.target.value as EventFilterState["concern"], page: 0 })}><option value="ALL">{displayText("All concern levels")}</option><option value="LOW">{displayText("Low")}</option><option value="MEDIUM">{displayText("Medium")}</option><option value="HIGH">{displayText("High")}</option><option value="UNRATED">{displayText("Unrated")}</option></NativeSelect></label>
             <label className="flex min-h-11 items-center gap-3 text-sm font-medium"><input type="checkbox" checked={filters.populationOnly} onChange={(event) => updateEventUrl(router, pathname, searchParams, { populationOnly: event.target.checked, page: 0 })} className="size-4 accent-primary" /> {displayText("Population only")}</label>
@@ -296,12 +301,12 @@ function ManagerEventReport({ batchId }: { batchId: string }) {
           <div role="region" aria-label={displayText("Event records table")} tabIndex={0} className="mt-2 min-h-64 max-h-[60dvh] min-w-0 flex-1 overflow-auto rounded-xl border bg-card focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-ring/60 lg:max-h-none">
             <table className="w-full min-w-[38rem] text-left text-sm">
               <thead className="sticky top-0 z-20 bg-muted text-xs text-muted-foreground"><tr><th scope="col" className="sticky left-0 z-30 w-44 min-w-44 bg-muted px-3 py-3 font-semibold">{displayText("Event")}</th><th scope="col" className="px-3 py-3 font-semibold">{displayText("Date")}</th><th scope="col" className="px-3 py-3 font-semibold">{displayText("Type")}</th><th scope="col" className="px-3 py-3 text-right font-semibold">{displayText("Affected")}</th><th scope="col" className="px-3 py-3 font-semibold">{displayText("Concern")}</th></tr></thead>
-              <tbody className="divide-y">{rows.map((event) => <tr key={event.id} className="hover:bg-muted/30"><th scope="row" className="sticky left-0 z-10 w-44 min-w-44 bg-card px-3 py-3 align-top font-semibold"><button type="button" className="min-h-11 w-full break-words text-left text-primary underline-offset-2 hover:underline focus-visible:rounded-sm focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-ring/60" onClick={() => setSelected(event)}>{event.title}</button></th><td className="whitespace-nowrap px-3 py-3 align-top tabular-nums">{event.eventDate}</td><td className="min-w-36 px-3 py-3 align-top">{eventLabel(event.eventType)}</td><td className="px-3 py-3 text-right align-top tabular-nums">{event.affectedCount}</td><td className="whitespace-nowrap px-3 py-3 align-top">{eventLabel(event.concernLevel ?? "UNRATED")}</td></tr>)}</tbody>
+              <tbody className="divide-y">{rows.map((event) => <tr key={event.id} className="hover:bg-muted/30"><th scope="row" className="sticky left-0 z-10 w-44 min-w-44 bg-card px-3 py-3 align-top font-semibold"><button type="button" className="min-h-11 w-full break-words text-left text-primary underline-offset-2 hover:underline focus-visible:rounded-sm focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-ring/60" onClick={() => setSelected(event)}>{displayEventTitle(event, displayText)}</button></th><td className="whitespace-nowrap px-3 py-3 align-top tabular-nums">{event.eventDate}</td><td className="min-w-36 px-3 py-3 align-top">{displayText(eventLabel(event.eventType))}</td><td className="px-3 py-3 text-right align-top tabular-nums">{event.affectedCount}</td><td className="whitespace-nowrap px-3 py-3 align-top">{eventLabel(event.concernLevel ?? "UNRATED")}</td></tr>)}</tbody>
             </table>
           </div>
         </>}
         {records.data && <div className="mt-3 flex shrink-0 items-center justify-between border-t pt-3 text-sm text-muted-foreground"><span>{records.data.totalItems} {displayText("records")}</span><div className="flex items-center gap-2"><Button size="sm" variant="outline" disabled={!records.data.hasPrevious} onClick={() => updateEventUrl(router, pathname, searchParams, { page: Math.max(0, filters.page - 1) })}>{displayText("Previous")}</Button><span>{records.data.page + 1}/{Math.max(1, records.data.totalPages)}</span><Button size="sm" variant="outline" disabled={!records.data.hasNext} onClick={() => updateEventUrl(router, pathname, searchParams, { page: filters.page + 1 })}>{displayText("Next")}</Button></div></div>}
       </div>
-    <Dialog open={selected != null} onOpenChange={(open) => !open && setSelected(null)}><DialogContent><DialogHeader><DialogTitle>{selected?.title ?? displayText("Event details")}</DialogTitle><DialogDescription>{displayText("Details recorded for this batch event.")}</DialogDescription></DialogHeader>{selected && <div className="space-y-2 text-sm"><p><strong>{displayText("Type:")}</strong> {selected.eventType.replaceAll("_", " ")}</p><p><strong>{displayText("Date:")}</strong> {selected.eventDate}</p><p><strong>{displayText("Handler:")}</strong> {selected.handlerName}</p><p><strong>{displayText("Concern:")}</strong> {selected.concernLevel ?? "UNRATED"} {selected.severityLabel ? `(${selected.severityLabel})` : ""}</p><p><strong>{displayText("Affected:")}</strong> {selected.affectedCount}</p>{selected.details && <p><strong>{displayText("Notes:")}</strong> {selected.details}</p>}</div>}</DialogContent></Dialog>
+    <Dialog open={selected != null} onOpenChange={(open) => !open && setSelected(null)}><DialogContent><DialogHeader><DialogTitle>{selected ? displayEventTitle(selected, displayText) : displayText("Event details")}</DialogTitle><DialogDescription>{displayText("Details recorded for this batch event.")}</DialogDescription></DialogHeader>{selected && <div className="space-y-2 text-sm"><p><strong>{displayText("Type:")}</strong> {displayText(eventLabel(selected.eventType))}</p><p><strong>{displayText("Date:")}</strong> {selected.eventDate}</p><p><strong>{displayText("Handler:")}</strong> {selected.handlerName}</p><p><strong>{displayText("Concern:")}</strong> {selected.concernLevel ?? "UNRATED"} {selected.severityLabel ? `(${selected.severityLabel})` : ""}</p><p><strong>{displayText("Affected:")}</strong> {selected.affectedCount}</p>{selected.details && <p><strong>{displayText("Notes:")}</strong> {selected.details}</p>}<DeathCauseEditor event={selected} readOnly={readOnly} onSaved={setSelected} /></div>}</DialogContent></Dialog>
   </div>;
 }

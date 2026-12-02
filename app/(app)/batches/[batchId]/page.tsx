@@ -18,7 +18,6 @@ import { ApiError } from "@/lib/api-client";
 import { farmBatchAgeDays, formatDate, formatDateTime } from "@/lib/format";
 import type { Alert, Batch, FarmInputLog, InputProductType, Severity } from "@/lib/types";
 import type { ProductHistoryPage } from "@/lib/offline-product-history";
-import { ProductSyncLabel } from "@/components/product-sync-label";
 import { cn } from "@/lib/utils";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -32,9 +31,12 @@ import { PageBackLink } from "@/components/page-back-link";
 import { getEventLogHref, getLoggingHref, LOGGING_ORIGINS } from "@/lib/logging-navigation";
 import { SelectionReviewSummary } from "@/components/selection-review-summary";
 import { BatchLifecycleActions } from "@/components/batch-lifecycle-actions";
+import { BatchTaskFeedback } from "@/components/batch-task-feedback";
+import { displayEventTitle } from "@/lib/death-cause";
+import { DeathCauseEditor } from "@/components/death-cause-editor";
 import { BatchExpenses } from "@/components/batch-expenses";
 import { VaccinationPlanCard } from "@/components/vaccination-plan-card";
-import { EventSyncStatus } from "@/components/event-sync-status";
+import { RecordDeliveryStatus } from "@/components/record-delivery-status";
 import { PopulationReconciliationReview } from "@/components/population-reconciliation-review";
 
 
@@ -242,14 +244,14 @@ export default function BatchDetailPage({ params }: { params: Promise<{ batchId:
 
       {batch.status === "ARCHIVED" && <div role="status" className="flex items-start gap-2 rounded-2xl border border-warning-border bg-warning-muted px-4 py-3 text-sm text-warning-ink"><span className="mt-2 size-2 shrink-0 rounded-full bg-current" aria-hidden="true" /><p><strong>{displayText("Archived batch.")}</strong> {displayText("Records are read-only. Restore the batch before adding new logs, expenses, products, tasks, or selection sessions.")}</p></div>}
 
-      {/* Managers and handlers can set a schedule and see the next dated step. */}
-      <section className="rounded-3xl border bg-card p-4 shadow-sm sm:p-5"><VaccinationPlanCard batch={batch} canEditSchedule={batch.status !== "ARCHIVED"} canReviewLegacy={isManager} /></section>
-      {isManager && <BatchExpenses batchId={batch.id} readOnly={batch.status === "ARCHIVED"} />}
-
-
       <section className="rounded-3xl border bg-card p-4 shadow-sm sm:p-5">
         <SelectionReviewSummary batch={batch} />
       </section>
+      {isManager && <>
+        <BatchTaskFeedback batchId={batch.id} />
+        <BatchExpenses key={batch.id} batchId={batch.id} readOnly={batch.status === "ARCHIVED"} />
+      </>}
+      <section className="rounded-3xl border bg-card p-4 shadow-sm sm:p-5"><VaccinationPlanCard batch={batch} canEditSchedule={batch.status !== "ARCHIVED"} canReviewLegacy={isManager} /></section>
 
       <section className="space-y-3">
         <div className="flex items-center gap-2 px-1">
@@ -271,9 +273,10 @@ export default function BatchDetailPage({ params }: { params: Promise<{ batchId:
                   <div key={ev.id} className={cn("flex items-start gap-3 px-4 py-3", idx !== 0 && "border-t")}>
                     <span className="mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-full bg-primary/10 text-primary"><CalendarDays className="size-3.5" aria-hidden="true" /></span>
                     <div className="min-w-0 flex-1">
-                      <div className="flex items-center justify-between gap-2"><p className="truncate text-sm font-semibold">{ev.title}</p>{ev.affectedCount > 0 && <span className="shrink-0 text-xs text-muted-foreground">{ev.affectedCount} {displayText("bird")}{ev.affectedCount !== 1 ? "s" : ""}</span>}</div>
+                      <div className="flex items-center justify-between gap-2"><p className="min-w-0 break-words text-sm font-semibold">{displayEventTitle(ev, displayText)}</p>{ev.affectedCount > 0 && <span className="shrink-0 text-xs text-muted-foreground">{ev.affectedCount} {displayText("bird")}{ev.affectedCount !== 1 ? "s" : ""}</span>}</div>
                       <p className="mt-0.5 text-xs text-muted-foreground">{ev.handlerName} · {formatDate(ev.eventDate)}</p>
-                      <EventSyncStatus status={ev.syncStatus} />
+                      <RecordDeliveryStatus status={ev.syncStatus} confirmed={ev.id > 0} />
+                      <DeathCauseEditor event={ev} readOnly={batch.status !== "ACTIVE"} />
                       {ev.eventType === "SALE" && ev.saleAmount != null && <p className="mt-0.5 text-xs font-semibold text-success">{displayText("Sale proceeds: ₱")}{Number(ev.saleAmount).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</p>}
                     </div>
                   </div>
@@ -335,7 +338,6 @@ export default function BatchDetailPage({ params }: { params: Promise<{ batchId:
 }
 
 function ProductHistoryRow({ input, isManager, first = false }: { input: FarmInputLog; isManager: boolean; first?: boolean }) {
-  const { t } = useLocale();
   const quantity = input.quantity == null ? "—" : `${input.quantity} ${input.unit ?? "unit"}`;
   const cost = input.pendingSync ? null : input.calculatedCost != null
     ? `₱${Number(input.calculatedCost).toLocaleString()}`
@@ -347,7 +349,7 @@ function ProductHistoryRow({ input, isManager, first = false }: { input: FarmInp
       <div className="min-w-0">
         <p className="truncate text-sm font-semibold">{input.brandName}</p>
         <p className="truncate text-xs capitalize text-muted-foreground">{input.productType.toLowerCase()} · {formatDateTime(input.recordedAt)}</p>
-        <p className={cn("truncate text-[11px]", input.pendingSync ? "font-medium text-warning-ink" : "text-muted-foreground")}>#{input.recordedBy} · {input.pendingSync ? <ProductSyncLabel status={input.syncStatus} /> : t("inputs.saved")}</p>
+        <div className="flex flex-wrap items-center gap-1 text-[11px] text-muted-foreground">#{input.recordedBy} · <RecordDeliveryStatus status={input.syncStatus ?? (input.pendingSync ? "PENDING" : undefined)} confirmed={!input.pendingSync && input.id > 0} /></div>
       </div>
       <div className="max-w-28 shrink-0 text-right"><p className="truncate text-sm font-bold tabular-nums" title={input.quantity == null ? "Amount not recorded" : quantity}>{quantity}</p>{isManager && cost && <p className="truncate text-[11px] text-muted-foreground" title={cost}>{cost}</p>}</div>
     </div>

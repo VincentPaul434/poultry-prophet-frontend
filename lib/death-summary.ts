@@ -1,7 +1,7 @@
 import { batchEventApi } from "@/lib/api";
 import type { BatchEvent } from "@/lib/types";
 
-export type DeathEventType = "HEALTH_DEATH" | "ACCIDENTAL_DEATH";
+import { deathCauses, deathCauseFor, type DeathCause } from "./death-cause";
 
 type DeathNoteSource = {
   eventType: string;
@@ -10,12 +10,12 @@ type DeathNoteSource = {
   tags?: string | null;
 };
 
-const DEATH_TYPES: readonly DeathEventType[] = ["HEALTH_DEATH", "ACCIDENTAL_DEATH"];
+const DEATH_TYPES = deathCauses.map((cause) => cause.type);
 const PAGE_SIZE = 100;
 // An explicit failure is safer than silently presenting a truncated history.
 const MAX_PAGES_PER_TYPE = 10000;
 
-/** Fetch both death categories for the report's complete population period. */
+/** Fetch the recorded death categories for the report's complete population period. */
 export async function fetchDeathEvents(batchId: number | string, start: string, end: string): Promise<BatchEvent[]> {
   const groups = await Promise.all(DEATH_TYPES.map(async (type) => {
     const events: BatchEvent[] = [];
@@ -45,6 +45,7 @@ export async function fetchDeathEvents(batchId: number | string, start: string, 
 }
 
 const GENERIC_TEXT = new Set([
+  ...deathCauses.map((cause) => noteKey(cause.title)),
   "death", "deaths", "health death", "health related death", "health related deaths",
   "accident", "accidental death", "accidental deaths", "mortality", "unknown",
   "none", "not recorded", "not specified", "n a", "na", "no details",
@@ -55,19 +56,21 @@ function noteKey(value: string) {
 }
 
 /** Return recorded notes and tags on death events; category labels are not causes. */
-export function collectDeathNotes(events: ReadonlyArray<DeathNoteSource>): Record<DeathEventType, string[]> {
-  const result: Record<DeathEventType, string[]> = { HEALTH_DEATH: [], ACCIDENTAL_DEATH: [] };
-  const seen: Record<DeathEventType, Set<string>> = { HEALTH_DEATH: new Set(), ACCIDENTAL_DEATH: new Set() };
+export function collectDeathNotes(events: ReadonlyArray<DeathNoteSource>): Record<DeathCause, string[]> {
+  const result = Object.fromEntries(DEATH_TYPES.map((type) => [type, [] as string[]])) as Record<DeathCause, string[]>;
+  const seen = new Map(DEATH_TYPES.map((type) => [type, new Set<string>()]));
 
   for (const event of events) {
-    if (event.eventType !== "HEALTH_DEATH" && event.eventType !== "ACCIDENTAL_DEATH") continue;
-    const type = event.eventType;
+    const cause = deathCauseFor(event.eventType);
+    if (!cause) continue;
+    const type = cause.type;
+    const seenNotes = seen.get(type)!;
     for (const candidate of [event.title, event.details, ...(event.tags?.split(",") ?? [])]) {
       const value = candidate?.trim().replace(/\s+/g, " ");
       if (!value || value.toUpperCase().startsWith("SALE_PURPOSE:")) continue;
       const key = noteKey(value);
-      if (!key || GENERIC_TEXT.has(key) || seen[type].has(key)) continue;
-      seen[type].add(key);
+      if (!key || GENERIC_TEXT.has(key) || seenNotes.has(key)) continue;
+      seenNotes.add(key);
       result[type].push(value);
     }
   }

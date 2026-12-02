@@ -232,6 +232,7 @@ async function mockReviewBackend(page: Page, profile: Profile, options: ReviewFi
 
     if (path === "/auth/refresh") return route.fulfill({ json: { ...profile, token: "selection-review-e2e-token" } });
     if (path === "/farm") return route.fulfill({ json: { id: 1, name: "Sunrise Farm", location: null, description: null } });
+    if (path === "/tasks") return route.fulfill({ json: { items: [], page: 0, size: 3, totalElements: 0, totalPages: 0, hasNext: false, hasPrevious: false } });
     if (path === "/alerts" || path === "/invites/pending") return route.fulfill({ json: [] });
     if (path === "/alerts/summary") return route.fulfill({ json: { activeTotal: 0, critical: 0, warning: 0, info: 0 } });
     if (path === "/version") return route.fulfill({ json: { application: "poultry-prophet", version: "e2e", commitSha: "e2e", buildTime: "2026-01-15T00:00:00Z", environment: "test", compatibleFrontendVersion: "0.1.0-validation", offlineCapabilities: { protocolVersions: [2], commandReceipts: true, schemaReady: true, receiptEntityTypes: ["SELECTION_SESSION", "SELECTION_SESSION_UPDATE", "VACCINATION_SCHEDULE"] } } });
@@ -1025,8 +1026,7 @@ test.describe("Selection review decision flow", () => {
       releaseOverview();
       const summary = page.getByRole("heading", { name: "Batch summary" }).locator("..");
       await expect(summary.getByRole("button", { name: "Male / female: Loading…" })).toBeDisabled();
-      const expenses = summary.getByText("Batch expenses", { exact: true }).locator("..");
-      await expect(expenses).toContainText("N/A");
+      const expenses = page.getByRole("region", { name: "Batch costs" });
       await expect(expenses).toContainText("No record");
       releaseComposition();
       await expect(summary.getByRole("button", { name: /Edit sex composition: 6 male, 25 female/i })).toBeVisible();
@@ -1046,8 +1046,10 @@ test.describe("Selection review decision flow", () => {
       await page.route("**/api/backend/batches/2/overview", (route) => route.fulfill({ json: { batch, latestIndicator: null, recentRecords: [], activeAlerts: [] } }));
       await page.goto("/batches/2");
       const summary = page.getByRole("heading", { name: "Batch summary" }).locator("..");
-      const expenses = summary.getByText("Batch expenses", { exact: true }).locator("..");
-      await expect(expenses).toContainText(partial ? "₱1,990*" : "₱1,990");
+      const expenses = page.getByRole("region", { name: "Batch costs" });
+      await expect(expenses).toContainText(partial ? "Known batch cost₱1,990" : "Total recorded cost₱1,990");
+      await expect(expenses).toContainText("Direct expenses₱100");
+      await expect(expenses).toContainText("Value of products used₱1,890");
       await expect(expenses.getByText("Partial cost", { exact: true })).toHaveCount(partial ? 1 : 0);
       await expect(summary.getByText("Products used", { exact: true })).toHaveCount(0);
       expect(await expenses.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
@@ -1059,9 +1061,9 @@ test.describe("Selection review decision flow", () => {
     await page.route("**/api/backend/batches/2/overview", (route) => route.fulfill({ json: { batch, latestIndicator: null, recentRecords: [], activeAlerts: [] } }));
     await page.goto("/batches/2");
     const summary = page.getByRole("heading", { name: "Batch summary" }).locator("..");
-    const expenses = summary.getByText("Batch expenses", { exact: true }).locator("..");
-    await expect(expenses).toContainText("Manager only");
-    await expect(expenses).not.toContainText("₱");
+    const expenses = page.getByRole("region", { name: "Batch costs" });
+    await expect(expenses).toHaveCount(0);
+    await expect(summary).not.toContainText("₱");
   });
 
   test("labels a known PHP 1,890 batch cost as partial when usage costs are missing", async ({ page }) => {

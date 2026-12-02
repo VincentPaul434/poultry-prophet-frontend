@@ -1,6 +1,7 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import type { DeathCause } from "@/lib/death-cause";
 import { batchEventApi } from "@/lib/api";
 import { shouldUseOfflineSnapshot } from "@/lib/api-client";
 import { useAuth } from "@/lib/auth-context";
@@ -13,6 +14,7 @@ import type { BatchEvent, BatchEventReport, CreateBatchEventRequest, EventType }
 import { compareBatchEvents, getBatchEventSnapshot, listOutbox, saveBatchEventSnapshot } from "@/lib/offline-db";
 
 const eventTypes: EventType[] = [
+  "DEATH_UNDER_INVESTIGATION", "DEATH_SUSPECTED_PREDATION", "DEATH_CONFIRMED_PREDATION",
   "MORTALITY", "HEALTH_DEATH", "ACCIDENTAL_DEATH", "SUSPECTED_PREDATION", "CONFIRMED_PREDATION",
   "MISSING", "FOUND_RETURNED", "TRANSFER_OUT", "TRANSFER_IN", "SALE", "CULLING", "COUNT_CORRECTION",
   "HEALTH_CONCERN", "VACCINE_MEDICINE", "BEHAVIOR_OBSERVATION",
@@ -148,5 +150,32 @@ export function useCreateEvent(batchId: number | string) {
       queryClient.invalidateQueries({ queryKey: qk.batches.selectionReviewPreview(batchId) });
       queryClient.invalidateQueries({ queryKey: qk.batches.selectionReviews(batchId) });
     },
+  });
+}
+
+export function useUpdateDeathCause(batchId: number, eventId: number) {
+  const client = useQueryClient();
+  const confirm = useConfirmedWrite();
+  const { user } = useAuth();
+  return useMutation({
+    networkMode: "always",
+    mutationFn: (change: { eventType: DeathCause; expectedRevision: number }) =>
+      confirm([batchId, eventId, change], ({ operationId }) =>
+        batchEventApi.updateDeathCause(batchId, eventId, { ...change, operationId })),
+    onMutate: () => Date.now(),
+    onSuccess: async (saved, _change, startedAt) => {
+      client.setQueriesData<BatchEvent[]>({ queryKey: qk.batches.eventsRoot(batchId) }, (events) =>
+        events?.map((event) => event.id === saved.id && (event.deathCauseRevision ?? 0) <= (saved.deathCauseRevision ?? 0) ? saved : event));
+      if (user?.farmId) {
+        try { await saveBatchEventSnapshot(user.userId, user.farmId, batchId, [saved], startedAt); }
+        catch { /* The remote edit succeeded even if this device's storage is full. */ }
+      }
+    },
+    onSettled: () => Promise.all([
+      client.invalidateQueries({ queryKey: qk.batches.all }),
+      client.invalidateQueries({ queryKey: ["selection-review-death-events", batchId] }),
+      client.invalidateQueries({ queryKey: qk.alertsFarmRoot }),
+      client.invalidateQueries({ queryKey: qk.operationsAnalytics() }),
+    ]),
   });
 }

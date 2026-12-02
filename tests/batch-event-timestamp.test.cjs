@@ -39,10 +39,18 @@ function client(items = [], events = []) {
   return { hooks, queued };
 }
 
+const locale = { useLocale: () => ({ t: key => key, display: value => value }) };
+const { RecordDeliveryStatus } = load('components/record-delivery-status.tsx', {
+  'react/jsx-runtime': require('react/jsx-runtime'), 'lucide-react': require('lucide-react'),
+  '@/components/locale-provider': locale,
+});
 const { EventTimeline } = load('components/batch-log-section.tsx', {
   'react/jsx-runtime': require('react/jsx-runtime'), 'lucide-react': require('lucide-react'),
   '@/lib/format': format, '@/lib/offline-db': db,
-  '@/components/locale-provider': { useLocale: () => ({ t: key => key }) },
+  '@/components/locale-provider': locale,
+  '@/components/record-delivery-status': { RecordDeliveryStatus },
+  '@/lib/death-cause': load('lib/death-cause.ts', {}),
+  '@/components/death-cause-editor': { DeathCauseEditor: () => null },
 });
 
 test('a backdated behavior submission keeps one recording instant through later delivery and retry', async () => {
