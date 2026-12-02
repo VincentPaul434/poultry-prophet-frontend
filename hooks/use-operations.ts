@@ -612,12 +612,8 @@ export function useRecordSexComposition() {
       const queued = "queued" in data && data.queued === true;
       const composition = queued ? data.composition : data;
       qc.setQueryData(qk.batches.sexComposition(variables.batchId), composition);
-      qc.invalidateQueries({ queryKey: qk.batches.detail(variables.batchId) });
-      if (!queued) {
-        qc.invalidateQueries({ queryKey: qk.batches.sexComposition(variables.batchId) });
-        qc.invalidateQueries({ queryKey: qk.batches.selectionReviewPreviewRoot(variables.batchId) });
-        qc.invalidateQueries({ queryKey: qk.batches.selectionReviews(variables.batchId) });
-      }
+      // Refetching before delivery can replace the handler's new counts with the previous server value.
+      if (!queued) qc.invalidateQueries({ queryKey: qk.batches.detail(variables.batchId) });
     },
   });
 }

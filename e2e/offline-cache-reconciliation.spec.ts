@@ -191,3 +191,31 @@ test("a scoped acknowledgement retains other batches and only advances its own c
     pending: [{ operationId: "fixture-pending" }],
   });
 });
+
+test("a late cache read cannot hold a confirmed handler sex count in Pending", async ({ page }) => {
+  const result = await page.evaluate(async () => {
+    const db = (window as unknown as { offlineDb: TestDb & {
+      saveOfflineBootstrap: (...args: unknown[]) => Promise<unknown>;
+      getSyncHistory: (...args: unknown[]) => Promise<unknown>;
+    } }).offlineDb;
+    const batch = { id: 4 };
+    const data = { userId: 7, farmId: 12, role: "HANDLER", batches: [batch], dashboard: [{ batch }],
+      tasks: [], products: [], overviews: { 4: { batch } }, vaccinationPlans: { 4: [] }, inputs: { 4: [] }, events: { 4: [] } };
+    const op = { userId: 7, farmId: 12, batchId: 4, operationId: "count-receipt", entityType: "SEX_COMPOSITION",
+      schemaVersion: 1, payload: {}, occurredAt: "2026-12-03", queuedAt: new Date().toISOString() };
+    await db.putOutboxOperation(op);
+    const claimed = await db.claimOutboxOperations(7, 12, "handler", Date.now(), 60000);
+    const start = Date.now() - 100;
+    // These requests started before reconciliation but finished while the phone was confirming the count.
+    await db.saveOfflineBootstrap(7, 12, data, start - 1);
+    await db.saveSelectionReviewSnapshot(7, 12, 4, { sexComposition: null }, undefined, "HANDLER", start - 1);
+    // A different pen can be opened while the count is being confirmed.
+    await db.saveBatchSnapshots(7, 12, [{ id: 5, currentPopulation: 42 }], start + 1);
+    const review = { sexComposition: { recordId: 21, maleCount: 17, femaleCount: 20 } };
+    const committed = await db.commitAcknowledgedOfflineSnapshot(claimed, "handler", data, { 4: review }, {}, start, [4]);
+    return { committed, history: await db.getSyncHistory(7, 12), pending: await db.listOutbox(7, 12),
+      other: await db.getBatchSnapshot(7, 12, 5), review: await db.getSelectionReviewSnapshot(7, 12, 4, undefined, "HANDLER") };
+  });
+  expect(result).toMatchObject({ committed: true, pending: [], other: { currentPopulation: 42 },
+    history: [{ operationId: "count-receipt", status: "SYNCED" }], review: { sexComposition: { recordId: 21 } } });
+});

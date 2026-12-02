@@ -147,8 +147,8 @@ export function OfflineSyncProvider({ children }: { children: ReactNode }) {
       const prior = publishedOutbox.current?.session === session ? publishedOutbox.current.items : [];
       const activeIds = new Set(items.map(item => item.operationId));
       const syncedIds = new Set(history.filter(entry => entry.status === "SYNCED").map(entry => entry.operationId));
-      const acknowledgedEvents = prior.filter(item => item.entityType === "BATCH_EVENT"
-        && !activeIds.has(item.operationId) && syncedIds.has(item.operationId));
+      const completed = prior.filter(item => !activeIds.has(item.operationId) && syncedIds.has(item.operationId));
+      const acknowledgedEvents = completed.filter(item => item.entityType === "BATCH_EVENT");
       const acknowledgedIds = new Set(acknowledgedEvents.map(item => item.operationId));
       const updatedBatches = await Promise.all([...new Set(acknowledgedEvents.map(item => item.batchId))].map(async batchId => [
         batchId, await getBatchEventSnapshot(userId, farmId!, batchId),
@@ -164,6 +164,10 @@ export function OfflineSyncProvider({ children }: { children: ReactNode }) {
           for (const event of confirmed) events.set(event.id, event);
           queryClient.setQueryData(key, [...events.values()].sort(compareBatchEvents).slice(0, limit));
         }
+      }
+      // The worker can finish a count while this batch card is still showing its local draft.
+      for (const batchId of new Set(completed.filter(item => item.entityType === "SEX_COMPOSITION").map(item => item.batchId))) {
+        void queryClient.invalidateQueries({ queryKey: qk.batches.detail(batchId) }, { cancelRefetch: false });
       }
       publishedOutbox.current = { session, items };
       const pending = items.filter((item) => pendingStatuses([item.status])).length;
@@ -351,12 +355,6 @@ export function OfflineSyncProvider({ children }: { children: ReactNode }) {
               queryClient.invalidateQueries({ queryKey: qk.alertsFarmSummary });
               if (item.entityType === "DAILY_RECORD") {
                 queryClient.invalidateQueries({ queryKey: qk.batches.detail(item.batchId) });
-              }
-              if (item.entityType === "SEX_COMPOSITION") {
-                queryClient.invalidateQueries({ queryKey: qk.batches.sexComposition(item.batchId) });
-                queryClient.invalidateQueries({ queryKey: qk.batches.detail(item.batchId) });
-                queryClient.invalidateQueries({ queryKey: qk.batches.selectionReviewPreview(item.batchId) });
-                queryClient.invalidateQueries({ queryKey: qk.batches.selectionReviews(item.batchId) });
               }
               if (item.entityType === "FARM_INPUT" || item.entityType === "VACCINATION_PLAN") {
                 queryClient.invalidateQueries({ queryKey: qk.inventory });

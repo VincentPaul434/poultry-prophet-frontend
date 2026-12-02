@@ -16,7 +16,6 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 
 type SexCompositionFallback = Pick<SexComposition, "observedOn" | "populationAsOfObservation" | "maleCount" | "femaleCount" | "unclassifiedCount"> & {
-  pendingSync?: boolean;
   projectedMaleCount?: number | null;
   projectedFemaleCount?: number | null;
   projectedUnclassifiedCount?: number | null;
@@ -68,7 +67,9 @@ export function EditableSexCompositionMetric({ batch, fallback, readOnly = false
   const femaleValue = displayed ? displayed.projectedFemaleCount ?? displayed.femaleCount : null;
   const metricValue = displayed && maleValue != null && femaleValue != null ? `${maleValue} / ${femaleValue}` : t("sexComposition.notRecorded");
   const unavailable = !displayed && (isLoading || isError);
-  const pendingLabel = displayed?.pendingSync ? t("sexComposition.pendingSync") : undefined;
+  const pendingCount = syncSnapshot.items.some(item => item.batchId === batch.id && item.entityType === "SEX_COMPOSITION"
+    && (item.status === "PENDING" || item.status === "SYNCING" || item.status === "RETRY_WAIT" || item.status === "AUTH_REQUIRED"));
+  const pendingLabel = pendingCount ? t("sexComposition.pendingSync") : undefined;
   const accessibleLabel = displayed
     ? `${t("sexComposition.edit")}: ${maleValue ?? "—"} ${t("sexComposition.male").toLowerCase()}, ${femaleValue ?? "—"} ${t("sexComposition.female").toLowerCase()}`
     : t("sexComposition.record");
