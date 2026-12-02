@@ -1099,6 +1099,9 @@ export interface ReportResponse {
 // ---- Batch events (field log) ----
 export type EventType =
   | "MORTALITY"
+  | "DEATH_UNDER_INVESTIGATION"
+  | "DEATH_SUSPECTED_PREDATION"
+  | "DEATH_CONFIRMED_PREDATION"
   | "HEALTH_DEATH"
   | "ACCIDENTAL_DEATH"
   | "SUSPECTED_PREDATION"
@@ -1121,6 +1124,7 @@ export interface BatchEvent {
   handlerName: string;
   eventDate: string; // ISO date
   eventType: EventType;
+  deathCauseRevision?: number;
   severityLabel: string | null;
   concernLevel?: "LOW" | "MEDIUM" | "HIGH" | "UNRATED";
   affectedCount: number;
@@ -1134,7 +1138,7 @@ export interface BatchEvent {
   populationAfter?: number | null;
   remainingPopulation?: number | null;
   salePurpose?: "BREEDING" | "OTHER" | "NOT_SPECIFIED" | null;
-  syncStatus?: "PENDING" | "SYNCING" | "RETRY_WAIT" | "AUTH_REQUIRED" | "CONFLICT" | "REJECTED";
+  syncStatus?: "SYNCED" | "PENDING" | "SYNCING" | "RETRY_WAIT" | "AUTH_REQUIRED" | "CONFLICT" | "REJECTED";
   maleDelta?: number | null;
   femaleDelta?: number | null;
   unclassifiedDelta?: number | null;

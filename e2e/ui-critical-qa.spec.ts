@@ -66,6 +66,7 @@ async function setup(page: Page, origin: string, {
     }
     if (path === "/alerts/summary") return route.fulfill({ json: { activeTotal: 0, critical: 0, warning: 0, info: 0 } });
     if (path.endsWith("/page") || path.includes("/summary")) return route.fulfill({ json: emptyPage });
+    if (path === "/tasks") return route.fulfill({ json: { items: [], page: 0, size: 3, totalElements: 0, totalPages: 0, hasNext: false, hasPrevious: false } });
     return route.fulfill({ json: [] });
   });
   return calls;
@@ -136,7 +137,8 @@ test("inventory distinguishes confirmed stock from a pending vaccine use", async
 test("manager can open an older expense for correction", async ({ page, baseURL }) => {
   await setup(page, new URL(baseURL!).origin);
   await page.goto("/batches/35");
-  const section = page.getByRole("region", { name: "Batch expenses" });
+  const section = page.getByRole("region", { name: "Batch costs" });
+  await section.getByRole("button", { name: "View expenses" }).click();
   await expect(section.getByText("Expense 1 · 2026-11-01", { exact: true })).toBeVisible();
   await section.getByRole("button", { name: "Next" }).click();
   await expect(section.getByText("Older expense", { exact: false })).toBeVisible();
@@ -147,7 +149,8 @@ test("manager can open an older expense for correction", async ({ page, baseURL 
 test("a lost correction response remains recoverable after reload", async ({ page, baseURL }) => {
   const calls = await setup(page, new URL(baseURL!).origin);
   await page.goto("/batches/35");
-  const section = page.getByRole("region", { name: "Batch expenses" });
+  const section = page.getByRole("region", { name: "Batch costs" });
+  await section.getByRole("button", { name: "View expenses" }).click();
   await section.getByRole("button", { name: "Next" }).click();
   await section.getByRole("button", { name: "Edit expense Older expense" }).click();
   const dialog = page.getByRole("dialog", { name: "Edit batch expense" });

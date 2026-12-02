@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Page, type Route } from "@playwright/test";
 
 test.use({ serviceWorkers: "block" });
 
@@ -11,6 +11,14 @@ const batch = { id: 2, farmId: 1, name: "Fixture flock", currentPopulation: 100,
 
 async function mockBackend(page: Page, withSexComposition = false) {
   const synced: SyncOperation[] = [];
+  const eventRows = () => synced.map((command, index) => ({
+    ...command.payload, id: 71 + index, batchId: batch.id, handlerId: handler.userId, handlerName: handler.fullName,
+    operationId: command.operationId, createdAt: new Date().toISOString(), deathCauseRevision: 0,
+  }));
+  const workingSet = () => ({
+    userId: handler.userId, farmId: handler.farmId, role: handler.role, batches: [batch], dashboard: [{ batch }], products: [], tasks: [],
+    vaccinationPlans: { 2: [] }, overviews: { 2: { batch, recentRecords: [] } }, events: { 2: eventRows() }, inputs: { 2: [] },
+  });
   await page.addInitScript(user => { if (!localStorage.getItem("pp_auth_session")) localStorage.setItem("pp_auth_session", JSON.stringify({ sessionId: "health-death-test", user })); }, handler);
   await page.route("**/api/backend/**", async route => {
     const request = route.request();
@@ -20,16 +28,23 @@ async function mockBackend(page: Page, withSexComposition = false) {
     if (path === "/alerts/summary") return route.fulfill({ json: { activeTotal: 0, critical: 0, warning: 0, info: 0 } });
     if (path === "/health") return route.fulfill({ json: { status: "UP" } });
     if (path === "/version") return route.fulfill({ json: { application: "poultry-prophet", version: "e2e", commitSha: "e2e", buildTime: "2026-11-19T00:00:00Z", environment: "test", compatibleFrontendVersion: "0.1.0-validation", offlineCapabilities: { protocolVersions: [2], commandReceipts: true, schemaReady: true, receiptEntityTypes: ["BATCH_EVENT"] } } });
-    if (path === "/offline/bootstrap") return route.fulfill({ json: { userId: 2, farmId: 1, batches: [batch], dashboard: [], products: [], tasks: [], vaccinationPlans: {}, overviews: {}, events: {}, inputs: {} } });
+    if (path === "/offline/bootstrap") return route.fulfill({ json: workingSet() });
+    if (path === "/offline/reconcile-snapshot") return route.fulfill({ json: { workingSet: workingSet(), reviews: { 2: {} }, sessions: { 2: [] } } });
+    if (path === "/batches/2/events") return route.fulfill({ json: eventRows() });
     if (path === "/sync/v2/operations" && request.method() === "POST") {
       const operations = (request.postDataJSON() as { operations: SyncOperation[] }).operations;
-      synced.push(...operations);
-      return route.fulfill({ json: { results: operations.map(item => ({ operationId: item.operationId, status: "APPLIED", entityId: 71 })) } });
+      const results = operations.map((item) => {
+        const index = synced.findIndex((command) => command.operationId === item.operationId);
+        if (index >= 0) return { operationId: item.operationId, status: "ALREADY_APPLIED", serverId: 71 + index };
+        synced.push(item);
+        return { operationId: item.operationId, status: "APPLIED", serverId: 70 + synced.length };
+      });
+      return route.fulfill({ json: { results } });
     }
     if (path === "/batches/2") return route.fulfill({ json: batch });
     if (path === "/batches") return route.fulfill({ json: [batch] });
     if (path === "/batches/2/sex-composition") return route.fulfill({ json: withSexComposition ? { observedOn: "2026-11-18", maleCount: 50, femaleCount: 50, unclassifiedCount: 0, projectionStatus: "VALID" } : null });
-    if (["/alerts", "/invites/pending", "/batches/2/events", "/batches/2/records", "/inventory/products"].includes(path)) return route.fulfill({ json: [] });
+    if (["/alerts", "/invites/pending", "/batches/2/records", "/inventory/products"].includes(path)) return route.fulfill({ json: [] });
     return route.fulfill({ json: {} });
   });
   return synced;
@@ -39,8 +54,18 @@ async function openHealthDeath(page: Page) {
   await page.goto("/batches/2/data-entry");
   await page.getByRole("button", { name: "Bird count change" }).click();
   const dialog = page.getByRole("dialog", { name: "Population change" });
-  await dialog.getByRole("button", { name: "Health-related death", exact: true }).click();
+  await dialog.getByRole("button", { name: "Bird died", exact: true }).click();
+  await dialog.getByLabel("Cause of death").selectOption("HEALTH_DEATH");
   return dialog;
+}
+
+// Route fulfillments can still succeed while a Playwright browser context is
+// offline. Drop those mocked API requests too, as a real loss of signal would.
+const disconnected = (route: Route) => route.abort("internetdisconnected");
+async function setSignal(page: Page, connected: boolean) {
+  if (connected) await page.unroute("**/api/backend/**", disconnected);
+  else await page.route("**/api/backend/**", disconnected);
+  await page.context().setOffline(!connected);
 }
 
 async function queuedOperations(page: Page): Promise<SyncOperation[]> {
@@ -97,7 +122,7 @@ test("preserves observations with sex allocation and keeps non-health events ind
   const dialog = await openHealthDeath(page);
   await dialog.getByRole("radio", { name: "Signs noticed", exact: true }).check();
   await dialog.getByLabel("Describe the signs").fill("Not eating");
-  await dialog.getByRole("button", { name: "Accidental death", exact: true }).click();
+  await dialog.getByLabel("Cause of death").selectOption("ACCIDENTAL_DEATH");
   await expect(dialog.getByRole("radio", { name: "Signs noticed", exact: true })).toHaveCount(0);
   await dialog.getByRole("button", { name: "Male", exact: true }).click();
   await dialog.getByRole("button", { name: "Save population event" }).click();
@@ -105,7 +130,8 @@ test("preserves observations with sex allocation and keeps non-health events ind
   await expect.poll(() => synced.length).toBe(1);
   expect(synced[0].payload).toMatchObject({ eventType: "ACCIDENTAL_DEATH", details: null });
   await page.getByRole("button", { name: "Bird count change" }).click();
-  await dialog.getByRole("button", { name: "Health-related death", exact: true }).click();
+  await dialog.getByRole("button", { name: "Bird died", exact: true }).click();
+  await dialog.getByLabel("Cause of death").selectOption("HEALTH_DEATH");
   await dialog.getByRole("radio", { name: "Signs noticed", exact: true }).check();
   await dialog.getByLabel("Describe the signs").fill("Not eating");
   await dialog.getByRole("button", { name: "Male", exact: true }).click();
@@ -118,14 +144,14 @@ test("preserves observations with sex allocation and keeps non-health events ind
 test("retains the observation in the offline queue and sends it after reconnecting", async ({ page }) => {
   const synced = await mockBackend(page);
   const dialog = await openHealthDeath(page);
-  await page.context().setOffline(true);
+  await setSignal(page, false);
   await dialog.getByRole("radio", { name: "Signs noticed", exact: true }).check();
   await dialog.getByLabel("Describe the signs").fill("Ruffled feathers and weakness");
   await dialog.getByRole("button", { name: "Save population event" }).click();
   await expect(dialog).toBeHidden();
   await expect.poll(async () => (await queuedOperations(page)).length).toBe(1);
   expect((await queuedOperations(page))[0].payload).toMatchObject({ eventType: "HEALTH_DEATH", deathObservation: "SIGNS", deathSigns: "Ruffled feathers and weakness", details: "Signs noticed: Ruffled feathers and weakness" });
-  await page.context().setOffline(false);
+  await setSignal(page, true);
   await expect.poll(() => synced.length, { timeout: 30000 }).toBe(1);
   expect(synced[0].payload.details).toBe("Signs noticed: Ruffled feathers and weakness");
 });
@@ -162,4 +188,185 @@ test("shows the handler's recorded signs in the manager's death summary", async 
   const summary = page.getByRole("dialog", { name: "Recorded deaths" });
   await expect(summary).toContainText("Breathing difficulty and stopped eating");
   await expect(summary).toContainText("not a diagnosis");
+});
+
+test("counts three found dead once and updates the original cause after sync", async ({ page }) => {
+  const synced = await mockBackend(page);
+  const changes: Array<{ eventType: string; expectedRevision: number; operationId: string }> = [];
+  const row = () => ({
+    ...synced[0].payload, id: 71, batchId: 2, handlerId: handler.userId, handlerName: handler.fullName, syncStatus: "SYNCED",
+    operationId: synced[0].operationId, createdAt: new Date().toISOString(), deathCauseRevision: changes.length,
+    ...(changes.length ? { eventType: "DEATH_SUSPECTED_PREDATION", title: "Found dead — suspected predation" } : {}),
+  });
+  await page.route("**/api/backend/batches/2/events?**", (route) => route.fulfill({ json: synced.length ? [row()] : [] }));
+  await page.route("**/api/backend/offline/reconcile-snapshot", (route) => route.fulfill({ json: {
+    workingSet: {
+      userId: handler.userId, farmId: handler.farmId, role: handler.role, batches: [batch], dashboard: [], tasks: [], products: [],
+      events: { 2: [row()] }, inputs: { 2: [] }, overviews: { 2: { batch, recentRecords: [] } }, vaccinationPlans: { 2: [] },
+    },
+    reviews: { 2: {} }, sessions: { 2: [] },
+  } }));
+  await page.route("**/api/backend/batches/2/events/71/death-cause", (route) => {
+    expect(route.request().method()).toBe("PUT");
+    changes.push(route.request().postDataJSON());
+    return route.fulfill({ json: row() });
+  });
+  await page.goto("/batches/2/data-entry");
+  await page.getByRole("button", { name: "Bird count change", exact: true }).click();
+  const form = page.getByRole("dialog", { name: "Population change" });
+  await form.getByRole("button", { name: "Bird died", exact: true }).click();
+  await expect(form.getByLabel("Cause of death")).toHaveValue("DEATH_UNDER_INVESTIGATION");
+  await form.getByLabel("How many?").fill("3");
+  await setSignal(page, false);
+  await form.getByRole("button", { name: "Save population event" }).click();
+  await expect(form).toBeHidden();
+  await expect(page.getByText("Found dead — cause under investigation", { exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Update cause" })).toHaveCount(0);
+  await setSignal(page, true);
+  await expect.poll(() => synced.length, { timeout: 30000 }).toBe(1);
+  await page.getByRole("button", { name: "Update cause" }).click();
+  await page.getByLabel("Cause of death").selectOption("DEATH_SUSPECTED_PREDATION");
+  await page.getByRole("button", { name: "Save changes" }).click();
+  await expect(page.getByText("Found dead — suspected predation", { exact: true })).toBeVisible();
+  expect(changes).toEqual([{ eventType: "DEATH_SUSPECTED_PREDATION", expectedRevision: 0, operationId: expect.stringMatching(/^[\da-f-]{36}$/i) }]);
+  expect(synced).toHaveLength(1);
+  expect(synced[0].payload).toMatchObject({ eventType: "DEATH_UNDER_INVESTIGATION", affectedCount: 3 });
+});
+
+test("offers under investigation without a diagnosis in Tagalog", async ({ page }) => {
+  await mockBackend(page);
+  await page.addInitScript(() => localStorage.setItem("pp_language", "taglish"));
+  await page.goto("/batches/2/data-entry");
+  await page.getByRole("button", { name: "Pagbabago sa bilang", exact: true }).click();
+  const form = page.getByRole("dialog", { name: "Pagbabago sa bilang" });
+  await form.getByRole("button", { name: "May namatay", exact: true }).click();
+  const cause = form.getByLabel("Sanhi ng pagkamatay");
+  await expect(cause.locator("option:checked")).toHaveText("Inaalam pa ang sanhi");
+  await cause.selectOption({ label: "Pinaghihinalaang inatake ng hayop" });
+  await expect(cause).toHaveValue("DEATH_SUSPECTED_PREDATION");
+});
+
+test("puts common count changes behind one entry while keeping other adjustments reachable", async ({ page }) => {
+  await mockBackend(page);
+  await page.goto("/batches/2/data-entry");
+  await expect(page.getByRole("button", { name: "Found dead", exact: true })).toHaveCount(0);
+  await page.getByRole("button", { name: "Bird count change", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Population change" });
+  for (const name of ["Bird died", "Sale", "Missing bird", "Other count change"]) {
+    await expect(dialog.getByRole("button", { name, exact: true })).toBeVisible();
+  }
+  await dialog.getByRole("button", { name: "Other count change", exact: true }).click();
+  const other = dialog.getByLabel("Other count change");
+  for (const value of ["FOUND_RETURNED", "TRANSFER_IN", "TRANSFER_OUT", "CULLING", "COUNT_CORRECTION", "SUSPECTED_PREDATION", "CONFIRMED_PREDATION"]) {
+    await expect(other.locator(`option[value="${value}"]`)).toHaveCount(1);
+  }
+});
+
+test("sale remains a sale with amount and never a death", async ({ page }) => {
+  const synced = await mockBackend(page);
+  await page.goto("/batches/2/data-entry");
+  await page.getByRole("button", { name: "Bird count change" }).click();
+  const dialog = page.getByRole("dialog", { name: "Population change" });
+  await dialog.getByRole("button", { name: "Sale", exact: true }).click();
+  await dialog.getByLabel(/Total amount received/).fill("1250");
+  await dialog.getByRole("button", { name: "Save population event" }).click();
+  await expect(dialog).toBeHidden();
+  await expect.poll(() => synced.length).toBe(1);
+  expect(synced[0].payload).toMatchObject({ eventType: "SALE", affectedCount: 1, saleDetails: { amount: 1250, currency: "PHP" } });
+});
+
+test("a missing bird remains a non-death population loss", async ({ page }) => {
+  const synced = await mockBackend(page);
+  await page.goto("/batches/2/data-entry");
+  await page.getByRole("button", { name: "Bird count change" }).click();
+  const dialog = page.getByRole("dialog", { name: "Population change" });
+  await dialog.getByRole("button", { name: "Missing bird", exact: true }).click();
+  await dialog.getByRole("button", { name: "Save population event" }).click();
+  await expect(dialog).toBeHidden();
+  await expect.poll(() => synced.length).toBe(1);
+  expect(synced[0].payload).toMatchObject({ eventType: "MISSING", affectedCount: 1 });
+});
+
+test("other count adjustments retain signed correction semantics", async ({ page }) => {
+  const synced = await mockBackend(page);
+  await page.goto("/batches/2/data-entry");
+  await page.getByRole("button", { name: "Bird count change" }).click();
+  const dialog = page.getByRole("dialog", { name: "Population change" });
+  await dialog.getByRole("button", { name: "Other count change", exact: true }).click();
+  await dialog.getByLabel("Other count change").selectOption("COUNT_CORRECTION");
+  await dialog.getByLabel("Signed adjustment").fill("-2");
+  await dialog.getByRole("button", { name: "Save population event" }).click();
+  await expect(dialog).toBeHidden();
+  await expect.poll(() => synced.length).toBe(1);
+  expect(synced[0].payload).toMatchObject({ eventType: "COUNT_CORRECTION", affectedCount: 0, populationDelta: -2 });
+});
+
+test("switching a negative correction to transfer in does not retain an invalid negative quantity", async ({ page }) => {
+  const synced = await mockBackend(page);
+  await page.goto("/batches/2/data-entry");
+  await page.getByRole("button", { name: "Bird count change" }).click();
+  const dialog = page.getByRole("dialog", { name: "Population change" });
+  await dialog.getByRole("button", { name: "Other count change", exact: true }).click();
+  const other = dialog.getByLabel("Other count change");
+  await other.selectOption("COUNT_CORRECTION");
+  await dialog.getByLabel("Signed adjustment").fill("-2");
+  await other.selectOption("TRANSFER_IN");
+  const count = dialog.getByLabel("How many?");
+  const value = await count.inputValue();
+  expect(value === "" || Number(value) >= 1).toBe(true);
+  await count.fill("2");
+  await dialog.getByRole("button", { name: "Save population event" }).click();
+  await expect(dialog).toBeHidden();
+  await expect.poll(() => synced.length).toBe(1);
+  expect(synced[0].payload).toMatchObject({ eventType: "TRANSFER_IN", affectedCount: 2 });
+});
+
+test("a positive count correction can add more males than the previously recorded male count", async ({ page }) => {
+  const synced = await mockBackend(page, true);
+  await page.goto("/batches/2/data-entry");
+  await page.getByRole("button", { name: "Bird count change" }).click();
+  const dialog = page.getByRole("dialog", { name: "Population change" });
+  await dialog.getByRole("button", { name: "Other count change", exact: true }).click();
+  await dialog.getByLabel("Other count change").selectOption("COUNT_CORRECTION");
+  await dialog.getByLabel("Signed adjustment").fill("51");
+  await dialog.getByRole("button", { name: "Male", exact: true }).click();
+  await dialog.getByRole("button", { name: "Save population event" }).click();
+  await expect(dialog).toBeHidden();
+  await expect.poll(() => synced.length).toBe(1);
+  expect(synced[0].payload).toMatchObject({ eventType: "COUNT_CORRECTION", affectedCount: 0, populationDelta: 51, sexAllocation: { maleDelta: 51, femaleDelta: 0, unclassifiedDelta: 0 } });
+});
+
+test("rejects a negative count correction larger than the current population while offline", async ({ page }) => {
+  const synced = await mockBackend(page);
+  await page.goto("/batches/2/data-entry");
+  await page.getByRole("button", { name: "Bird count change" }).click();
+  const dialog = page.getByRole("dialog", { name: "Population change" });
+  await dialog.getByRole("button", { name: "Other count change", exact: true }).click();
+  await dialog.getByLabel("Other count change").selectOption("COUNT_CORRECTION");
+  await dialog.getByLabel("Signed adjustment").fill("-101");
+  await setSignal(page, false);
+  await dialog.getByRole("button", { name: "Save population event" }).click();
+  await expect(dialog).toBeVisible();
+  await expect(dialog.getByRole("alert")).toContainText(/100|population|bird/i);
+  expect(await queuedOperations(page)).toHaveLength(0);
+  expect(synced).toHaveLength(0);
+});
+
+test("rejects an offline mixed-sex removal exceeding the available male count", async ({ page }) => {
+  const synced = await mockBackend(page, true);
+  await page.goto("/batches/2/data-entry");
+  await page.getByRole("button", { name: "Bird count change" }).click();
+  const dialog = page.getByRole("dialog", { name: "Population change" });
+  await dialog.getByRole("button", { name: "Missing bird", exact: true }).click();
+  await dialog.getByLabel("How many?").fill("51");
+  await dialog.getByRole("button", { name: "Mixed", exact: true }).click();
+  await dialog.getByLabel("Male allocation", { exact: true }).fill("51");
+  await dialog.getByLabel("Female allocation", { exact: true }).fill("0");
+  await dialog.getByLabel("Unclassified allocation", { exact: true }).fill("0");
+  await setSignal(page, false);
+  await dialog.getByRole("button", { name: "Save population event" }).click();
+  await expect(dialog).toBeVisible();
+  await expect(dialog.getByRole("alert")).toContainText(/male|sex|50|bird/i);
+  expect(await queuedOperations(page)).toHaveLength(0);
+  expect(synced).toHaveLength(0);
 });

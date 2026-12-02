@@ -4,6 +4,7 @@
 // normalises errors. These are consumed by the React Query hooks in /hooks.
 
 import { ApiError, apiClient, type SessionBoundRequestConfig } from "./api-client";
+import type { DeathCause } from "./death-cause";
 import type { ManagerIntentKind } from "./manager-intents";
 import type { ClientAuthResponse } from "./auth-storage";
 import type { BatchComparison, FarmSummaryAnalytics } from "./farm-summary-types";
@@ -348,6 +349,8 @@ export const reportApi = {
 
 // ---- Batch events (field log) ----
 export const batchEventApi = {
+  updateDeathCause: (batchId: Id, eventId: Id, body: { eventType: DeathCause; expectedRevision: number; operationId: string }) =>
+    apiClient.put<BatchEvent>(`/batches/${batchId}/events/${eventId}/death-cause`, body).then((r) => r.data),
   recent: (batchId: Id, limit = 30) =>
     apiClient
       .get<BatchEvent[]>(`/batches/${batchId}/events`, { params: { limit } })

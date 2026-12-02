@@ -17,7 +17,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { InventoryManagerPanel } from "@/components/inventory-manager-panel";
 import { StockMovementHistory } from "@/components/stock-movement-history";
 import { PageContainer, PageHeader } from "@/components/page-header";
-import { ProductSyncLabel } from "@/components/product-sync-label";
+import { RecordDeliveryStatus } from "@/components/record-delivery-status";
 
 const PRODUCT_TYPES: { value: InputProductType; label: string }[] = [
   { value: "FEED", label: "Feed" },
@@ -234,7 +234,7 @@ function ManagerInputsPage() {
 
 function ProductHistoryStatus({ input }: { input: FarmInputLog }) {
   const { display: displayText } = useDisplayLocale();
-  if (input.pendingSync) return <Badge variant="outline"><ProductSyncLabel status={input.syncStatus} /></Badge>;
+  if (input.pendingSync) return <RecordDeliveryStatus status={input.syncStatus ?? "PENDING"} />;
   const status = input.inventoryStatus;
   if (status === "DEDUCTED") return <Badge variant="secondary">{displayText("Stock deducted")}</Badge>;
   if (status === "PENDING_STOCK_REVIEW") return <Badge variant="secondary">{displayText("Needs review")}</Badge>;

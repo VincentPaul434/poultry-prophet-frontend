@@ -72,7 +72,7 @@ test("a queued product remains visible after an offline reload and reconciles af
   const history = page.getByRole("region", { name: "Product history" });
   const pending = history.getByRole("article").filter({ has: page.getByRole("heading", { name: "Queued medicine" }) });
   await expect(pending).toBeVisible();
-  await expect(pending).toContainText("Pending sync");
+  await expect(pending).toContainText("Saved on phone");
   await expect(history.getByText("Showing recent records saved offline.")).toBeVisible();
   await expect(history.getByRole("heading", { name: "Earlier feed" })).toBeVisible();
 

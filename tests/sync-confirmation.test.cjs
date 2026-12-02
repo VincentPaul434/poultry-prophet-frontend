@@ -152,3 +152,20 @@ for (const [language, queued, retry, confirmed, storage, signIn, review] of [
     assert.ok(renderSummary({}, language, true).includes(signIn));
   });
 }
+
+test('a record only shows confirmed delivery with server evidence and an active local issue stays visible', () => {
+  const { RecordDeliveryStatus } = load('components/record-delivery-status.tsx', {
+    'react/jsx-runtime': require('react/jsx-runtime'),
+    'lucide-react': require('lucide-react'),
+    '@/components/locale-provider': { useLocale: () => ({ t: key => key }) },
+  });
+  const label = props => renderToStaticMarkup(React.createElement(RecordDeliveryStatus, props));
+  assert.equal(label({}), '');
+  assert.equal(label({ status: 'ARCHIVED', confirmed: true }), '');
+  assert.match(label({ confirmed: true }), /delivery.sent/);
+  assert.match(label({ status: 'SYNCED' }), /delivery.sent/);
+  for (const status of ['PENDING', 'RETRY_WAIT']) assert.match(label({ status, confirmed: true }), /delivery.savedOnPhone/);
+  assert.match(label({ status: 'SYNCING' }), /delivery.sending/);
+  assert.match(label({ status: 'AUTH_REQUIRED' }), /status.signInToSync/);
+  for (const status of ['CONFLICT', 'REJECTED', 'FAILED']) assert.match(label({ status, confirmed: true }), /status.needsReview/);
+});

@@ -89,7 +89,7 @@ export function FarmBatchCharts({ items, isLoading, isError }: FarmBatchChartsPr
     {!isLoading && !isError && needsReview.length > 0 && <p className="rounded-xl bg-warning-muted px-4 py-3 text-sm text-warning-ink">{number.format(needsReview.length)} {displayText("batch")}{needsReview.length === 1 ? " has" : "es have"} {displayText("population records that need review and")}{" "}{needsReview.length === 1 ? "is" : "are"} {displayText("excluded from these charts.")}</p>}
     {!isLoading && !isError && top.length > 0 && <div className="grid items-start gap-4 xl:grid-cols-3">
       <RankedChart title={displayText("Recorded cost per current bird")} description={displayText("Recorded batch cost divided by current birds. Only PHP costs with valued product usage are ranked; no currency conversion is applied.")} rows={expenses} color="bg-[#b17618]" />
-      <RankedChart title={displayText("Recorded death rate")} description={displayText("Health-related and accidental deaths as a share of starting birds. Transfers can affect this comparison; other losses are excluded.")} rows={deaths} color="bg-[#b8493f]" />
+      <RankedChart title={displayText("Recorded death rate")} description={displayText("All recorded deaths as a share of starting birds. Transfers can affect this comparison.")} rows={deaths} color="bg-[#b8493f]" />
       <RankedChart title={displayText("Current birds")} description={displayText("Batches ranked by birds currently in each batch.")} rows={population} color="bg-primary" />
     </div>}
   </section>;

@@ -25,6 +25,8 @@ import {
 import type { LucideIcon } from "lucide-react";
 import { toast } from "sonner";
 import { useCreateRecord, useRecords } from "@/hooks/use-records";
+import { DeathCauseEditor } from "@/components/death-cause-editor";
+import { deathCauses, deathCauseFor, displayEventTitle, type DeathCause } from "@/lib/death-cause";
 import { useCreateEvent } from "@/hooks/use-events";
 import { useCreateFarmInput, useFarmProducts, useRecordVaccination, useSexComposition, useVaccinationPlan } from "@/hooks/use-operations";
 import { ApiError } from "@/lib/api-client";
@@ -37,7 +39,9 @@ import { DemoStockNotice } from "@/components/demo-stock-notice";
 import { StockConfirmationNotice } from "@/components/stock-confirmation-notice";
 import type { TranslationKey } from "@/lib/i18n";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
-import { Badge } from "@/components/ui/badge";
+import { RecordDeliveryStatus } from "@/components/record-delivery-status";
+import { useAuth } from "@/lib/auth-context";
+import { useOfflineSync } from "@/lib/offline-sync-provider";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -66,6 +70,10 @@ const LOSS_CATEGORIES = [
   { type: "CULLING" as const, label: "Culling", hint: "Intentional removal; add the reason in notes." },
   { type: "COUNT_CORRECTION" as const, label: "Count correction", hint: "Use a signed adjustment only after checking the flock count." },
 ];
+
+const OTHER_COUNT_CATEGORIES = LOSS_CATEGORIES.filter((category) =>
+  !["HEALTH_DEATH", "ACCIDENTAL_DEATH", "MISSING", "SALE"].includes(category.type)
+);
 
 const HEALTH_SYMPTOMS = [
   "Lethargy / drooping",
@@ -239,14 +247,20 @@ function TagPill({ label, selected, onToggle }: { label: string; selected: boole
 
 export function VitalsStatus({ batchId }: { batchId: string }) {
   const { data: records } = useRecords(batchId, 14);
+  const { user } = useAuth();
+  const { snapshot } = useOfflineSync();
   const latest = records?.[0];
-  const added = latest
-    ? [latest.temperatureC, latest.feedIntakeG, latest.waterIntakeMl].filter((value) => value !== null && value !== undefined).length
+  const queued = snapshot.items.filter(item => item.entityType === "DAILY_RECORD" && item.batchId === Number(batchId)
+    && item.userId === user?.userId && item.farmId === user.farmId).at(-1);
+  const measurement = queued?.payload ?? latest;
+  const added = measurement
+    ? [measurement.temperatureC, measurement.feedIntakeG, measurement.waterIntakeMl].filter((value) => value !== null && value !== undefined).length
     : 0;
   const { t } = useLocale();
   return (
-    <span className="flex items-center gap-2 text-xs font-semibold text-muted-foreground">
+    <span className="flex flex-col items-end gap-1 text-xs font-semibold text-muted-foreground">
       {added > 0 ? `${added} ${t("record.measurementsAdded")}` : t("record.measurementsAdd")}
+      <RecordDeliveryStatus status={queued?.status ?? (latest && latest.id > 0 ? latest.syncStatus : undefined)} />
     </span>
   );
 }
@@ -255,6 +269,7 @@ export function VitalsStatus({ batchId }: { batchId: string }) {
 
 type SexChoice = "MALE" | "FEMALE" | "UNCLASSIFIED" | "MIXED" | "";
 type DeathObservation = "SIGNS" | "NO_SIGNS" | "UNKNOWN" | "";
+type CountChangeGroup = "DEATH" | "SALE" | "MISSING" | "OTHER" | "";
 
 function MortalityForm({ batchId, population, onDone }: { batchId: string; population: number; onDone: () => void }) {
   const { display: displayText } = useDisplayLocale();
@@ -262,7 +277,8 @@ function MortalityForm({ batchId, population, onDone }: { batchId: string; popul
   const createEvent = useCreateEvent(batchId);
   const { data: sexComposition } = useSexComposition(Number(batchId));
   const [count, setCount] = useState("1");
-  const [lossType, setLossType] = useState<(typeof LOSS_CATEGORIES)[number]["type"] | "">("");
+  const [changeGroup, setChangeGroup] = useState<CountChangeGroup>("");
+  const [lossType, setLossType] = useState<(typeof LOSS_CATEGORIES)[number]["type"] | DeathCause | "">("");
   const [salePurpose, setSalePurpose] = useState<"BREEDING" | "OTHER" | "NOT_SPECIFIED" | "">("");
   const [saleAmount, setSaleAmount] = useState("");
   const [saleBuyer, setSaleBuyer] = useState("");
@@ -281,6 +297,7 @@ function MortalityForm({ batchId, population, onDone }: { batchId: string; popul
   const addsPopulation = lossType === "FOUND_RETURNED" || lossType === "TRANSFER_IN";
   const canLogWithNoPopulation = isCountCorrection || addsPopulation;
   const selectedCategory = LOSS_CATEGORIES.find((item) => item.type === lossType);
+  const eventTitle = deathCauseFor(lossType)?.title ?? selectedCategory?.label ?? lossType;
   const hasSexBaseline = Boolean(sexComposition);
   const sexProjectionReady = hasSexBaseline && (!sexComposition?.projectionStatus || sexComposition.projectionStatus === "VALID");
   const allocationAmount = Math.abs(Number(count) || 0);
@@ -316,6 +333,9 @@ function MortalityForm({ batchId, population, onDone }: { batchId: string; popul
     if (!Number.isInteger(n) || (isCountCorrection ? n === 0 : n < 1)) {
       setFormError(isCountCorrection ? "Enter a non-zero whole-number adjustment." : "Enter at least 1 bird."); return;
     }
+    if (isCountCorrection && n < -population) {
+      setFormError(displayText("The adjustment cannot remove more birds than are currently recorded.")); return;
+    }
     if (!addsPopulation && !isCountCorrection && n > population) {
       setFormError(`Only ${population} bird${population === 1 ? "" : "s"} are currently alive.`); return;
     }
@@ -342,22 +362,29 @@ function MortalityForm({ batchId, population, onDone }: { batchId: string; popul
       const sexAllocation = buildSexAllocation(n);
       if (!sexAllocation) { setFormError("Sex allocation must equal the number of birds in this event."); return; }
       const available = sexChoice === "MALE" ? sexComposition?.maleCount : sexChoice === "FEMALE" ? sexComposition?.femaleCount : sexChoice === "UNCLASSIFIED" ? sexComposition?.unclassifiedCount : undefined;
-      if (!addsPopulation && available !== undefined && Math.abs(n) > available) {
+      if (allocationSign < 0 && available !== undefined && Math.abs(n) > available) {
         setFormError(`Only ${available} ${sexChoice.toLowerCase()} bird${available === 1 ? "" : "s"} are currently recorded.`); return;
+      }
+      if (allocationSign < 0 && sexChoice === "MIXED" && sexComposition && (
+        -sexAllocation.maleDelta > sexComposition.maleCount ||
+        -sexAllocation.femaleDelta > sexComposition.femaleCount ||
+        -sexAllocation.unclassifiedDelta > sexComposition.unclassifiedCount
+      )) {
+        setFormError(displayText("The selected birds exceed the recorded sex counts.")); return;
       }
       const saleDetails = lossType === "SALE" ? {
         amount: Number(saleAmount), currency: "PHP", buyer: saleBuyer.trim() || null, reference: saleReference.trim() || null,
       } : null;
       try {
         await createEvent.mutateAsync({
-          eventDate: date, eventType: lossType, title: selectedCategory?.label ?? lossType,
+          eventDate: date, eventType: lossType, title: eventTitle,
           affectedCount: isCountCorrection ? 0 : n, populationDelta: isCountCorrection ? n : null,
           sexAllocation, tags: lossType === "SALE" && salePurpose ? `SALE_PURPOSE:${salePurpose}` : null,
           saleDetails,
           details: savedDetails,
           ...deathFields,
         });
-        toast.success(isCountCorrection ? "Population count corrected" : "Population event recorded"); onDone();
+        toast.success(displayText(isCountCorrection ? "Population count corrected" : "Population event recorded")); onDone();
       } catch (err) { setFormError(err instanceof ApiError ? err.message : "Failed to save. Check the connection and try again."); }
       return;
     }
@@ -368,7 +395,7 @@ function MortalityForm({ batchId, population, onDone }: { batchId: string; popul
       await createEvent.mutateAsync({
         eventDate: date,
         eventType: lossType,
-        title: selectedCategory?.label ?? lossType,
+        title: eventTitle,
         affectedCount: isCountCorrection ? 0 : n,
         populationDelta: isCountCorrection ? n : null,
         tags: lossType === "SALE" && salePurpose ? `SALE_PURPOSE:${salePurpose}` : null,
@@ -376,7 +403,7 @@ function MortalityForm({ batchId, population, onDone }: { batchId: string; popul
         details: savedDetails,
         ...deathFields,
       });
-      toast.success(isCountCorrection ? "Population count corrected" : "Population event recorded");
+      toast.success(displayText(isCountCorrection ? "Population count corrected" : "Population event recorded"));
       onDone();
     } catch (err) {
       setFormError(err instanceof ApiError ? err.message : "Failed to save. Check the connection and try again.");
@@ -392,9 +419,43 @@ function MortalityForm({ batchId, population, onDone }: { batchId: string; popul
       </div>
       <div className="space-y-1.5">
         <span id={`${id}-event-type`} className="flex items-center gap-2 text-sm leading-none font-semibold select-none">{displayText("What happened?")}</span>
-        <ToggleGroup aria-labelledby={`${id}-event-type`} variant="outline" value={lossType ? [lossType] : []} onValueChange={(values) => { const next = LOSS_CATEGORIES.find((category) => category.type === values[0]); if (next) setLossType(next.type); }} className="grid w-full grid-cols-2 gap-2 lg:grid-cols-3">
-          {LOSS_CATEGORIES.map((category) => <ToggleGroupItem key={category.type} value={category.type} className="h-auto min-h-11 min-w-0 justify-start whitespace-normal py-2 text-left leading-snug">{displayText(category.label)}</ToggleGroupItem>)}
+        <ToggleGroup aria-labelledby={`${id}-event-type`} variant="outline" value={changeGroup ? [changeGroup] : []} onValueChange={(values) => {
+          const next = (["DEATH", "SALE", "MISSING", "OTHER"] as const).find((group) => group === values[0]);
+          if (!next) return;
+          setChangeGroup(next);
+          setLossType(next === "DEATH" ? "DEATH_UNDER_INVESTIGATION" : next === "OTHER" ? "" : next);
+          if (Number(count) < 1) setCount("1");
+          setFormError("");
+        }} className="grid w-full grid-cols-2 items-stretch gap-2">
+          {([
+            { value: "DEATH", label: "Bird died" },
+            { value: "SALE", label: "Sale" },
+            { value: "MISSING", label: "Missing bird" },
+            { value: "OTHER", label: "Other count change" },
+          ] as const).map((group) => <ToggleGroupItem key={group.value} value={group.value} className="h-auto min-h-11 min-w-0 justify-start whitespace-normal py-2 text-left leading-snug">{displayText(group.label)}</ToggleGroupItem>)}
         </ToggleGroup>
+        {changeGroup === "DEATH" && <div className="space-y-1.5">
+          <Label htmlFor={`${id}-cause`}>{displayText("Cause of death")}</Label>
+          <NativeSelect id={`${id}-cause`} value={lossType} onChange={(e) => { const cause = deathCauseFor(e.target.value); if (cause) setLossType(cause.type); }} className="w-full" selectClassName="min-h-11">
+            {deathCauses.map((cause) => <option key={cause.type} value={cause.type}>{displayText(cause.label)}</option>)}
+          </NativeSelect>
+        </div>}
+        {changeGroup === "OTHER" && <div className="space-y-1.5">
+          <Label htmlFor={`${id}-other-change`}>{displayText("Other count change")}</Label>
+          <NativeSelect id={`${id}-other-change`} value={lossType} onChange={(event) => {
+            const next = OTHER_COUNT_CATEGORIES.find((category) => category.type === event.target.value);
+            setLossType(next?.type ?? "");
+            if (next?.type !== "COUNT_CORRECTION" && Number(count) < 1) setCount("1");
+            setFormError("");
+          }} className="w-full" selectClassName="min-h-11">
+            <option value="">{displayText("Choose another change")}</option>
+            {OTHER_COUNT_CATEGORIES.map((category) => <option key={category.type} value={category.type}>{displayText(
+              category.type === "SUSPECTED_PREDATION" ? "Suspected predation (no confirmed death)"
+                : category.type === "CONFIRMED_PREDATION" ? "Confirmed predation (no confirmed death)"
+                  : category.label
+            )}</option>)}
+          </NativeSelect>
+        </div>}
         {selectedCategory && <p className="text-xs text-muted-foreground">{displayText(selectedCategory.hint)}</p>}
       {lossType === "SALE" && (
         <div className="space-y-1.5">
@@ -456,7 +517,7 @@ function MortalityForm({ batchId, population, onDone }: { batchId: string; popul
       )}
       <div className="space-y-1.5"><Label htmlFor={`${id}-notes`} className="text-sm font-semibold">{lossType === "HEALTH_DEATH" ? displayText("Additional notes") : displayText("Notes")} <span className="font-normal text-muted-foreground">{displayText("(optional)")}</span></Label><Textarea id={`${id}-notes`} rows={2} value={details} onChange={(e) => setDetails(e.target.value)} placeholder={lossType === "HEALTH_DEATH" ? displayText("Anything else that may help?") : displayText("What did you observe?")} className="resize-none rounded-lg" /></div>
       <InlineError message={formError} />
-      <Button type="submit" variant="destructive" className="h-11 w-full rounded-lg text-base font-bold" disabled={createEvent.isPending || (population <= 0 && !canLogWithNoPopulation)}>{createEvent.isPending ? <Loader2 className="size-5 animate-spin" /> : "Save population event"}</Button>
+      <Button type="submit" variant={changeGroup === "DEATH" ? "destructive" : "default"} className="h-11 w-full rounded-lg text-base font-bold" disabled={createEvent.isPending || (population <= 0 && !canLogWithNoPopulation)}>{createEvent.isPending ? <Loader2 className="size-5 animate-spin" /> : displayText("Save population event")}</Button>
     </form>
   );
 }
@@ -637,8 +698,8 @@ function VitalsForm({ batchId, population, onDone }: { batchId: string; populati
 
 // ─── Event timeline (exported for history page) ───────────────────────────────
 
-export function EventTimeline({ events }: { events: BatchEvent[] }) {
-  const { t } = useLocale();
+export function EventTimeline({ events, readOnly = false }: { events: BatchEvent[]; readOnly?: boolean }) {
+  const { t, display: displayText } = useLocale();
   if (events.length === 0) {
     return (
       <div className="flex flex-col items-center gap-2 py-8 text-center">
@@ -672,7 +733,6 @@ export function EventTimeline({ events }: { events: BatchEvent[] }) {
                 const Icon = eventIcon(ev);
                 const sex = formatSexDelta(ev);
                 const quantity = ev.affectedCount > 0 ? `${ev.affectedCount} bird${ev.affectedCount !== 1 ? "s" : ""}` : null;
-                const syncNeedsReview = ev.syncStatus === "CONFLICT" || ev.syncStatus === "REJECTED" || ev.syncStatus === "AUTH_REQUIRED";
                 const tags = ev.tags ? ev.tags.split(",").filter((tag) => Boolean(tag) && !tag.startsWith("SALE_PURPOSE:")) : [];
                 const secondary = [sex, ev.handlerName, formatDateTime(batchEventTime(ev))].filter(Boolean).join(" · ");
                 return (
@@ -682,10 +742,9 @@ export function EventTimeline({ events }: { events: BatchEvent[] }) {
                     </span>
                     <div className="min-w-0">
                       <div className="flex min-w-0 items-start gap-2">
-                        <p className="min-w-0 flex-1 text-sm font-semibold leading-snug">{ev.title}</p>
-                        {syncNeedsReview && <Badge variant="secondary" className="shrink-0 px-1.5 text-[10px]">{ev.syncStatus === "AUTH_REQUIRED" ? t("status.signInToSync") : t("status.needsReview")}</Badge>}
-                        {!syncNeedsReview && ev.syncStatus && <span className="shrink-0 text-[10px] font-semibold text-muted-foreground">{t("record.pendingSync")}</span>}
+                        <p className="min-w-0 flex-1 text-sm font-semibold leading-snug">{displayEventTitle(ev, displayText)}</p>
                       </div>
+                      <RecordDeliveryStatus status={ev.syncStatus} confirmed={ev.id > 0} />
                       <p className="mt-1 break-words text-[11px] leading-snug text-muted-foreground" title={secondary}>{secondary || "—"}</p>
                       {(ev.details || tags.length > 0 || ev.severityLabel || (ev.eventType === "SALE" && ev.saleAmount != null)) && (
                         <p className="mt-1 break-words text-[11px] leading-snug text-muted-foreground" title={ev.details ?? undefined}>
@@ -694,6 +753,7 @@ export function EventTimeline({ events }: { events: BatchEvent[] }) {
                           {ev.eventType === "SALE" && ev.saleAmount != null ? `${ev.details || tags.length || ev.severityLabel ? " · " : ""}₱${Number(ev.saleAmount).toLocaleString(undefined, { maximumFractionDigits: 2 })}` : ""}
                         </p>
                       )}
+                      <DeathCauseEditor event={ev} readOnly={readOnly} />
                     </div>
                     <span className="pt-0.5 text-right text-xs font-semibold tabular-nums text-foreground">{quantity ?? ""}</span>
                   </div>
@@ -714,6 +774,9 @@ function eventIcon(event: BatchEvent): LucideIcon {
     case "MISSING":
     case "CULLING": return UserMinus;
     case "HEALTH_CONCERN": return HeartPulse;
+    case "DEATH_UNDER_INVESTIGATION":
+    case "DEATH_SUSPECTED_PREDATION":
+    case "DEATH_CONFIRMED_PREDATION":
     case "HEALTH_DEATH": return HeartOff;
     case "ACCIDENTAL_DEATH":
     case "SUSPECTED_PREDATION":

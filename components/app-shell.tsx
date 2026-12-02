@@ -2,6 +2,7 @@
 
 import { useLocale as useDisplayLocale } from "@/components/locale-provider";
 
+import { deathCauseFor } from "@/lib/death-cause";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
@@ -171,7 +172,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     for (const alert of activeAlerts) {
       if (
         previous.ids.has(alert.id) ||
-        (alert.indicatorType !== "HEALTH_DEATH" && alert.indicatorType !== "ACCIDENTAL_DEATH" && alert.indicatorType !== "MORTALITY")
+        (!deathCauseFor(alert.indicatorType ?? "") && alert.indicatorType !== "MORTALITY")
       ) {
         continue;
       }
