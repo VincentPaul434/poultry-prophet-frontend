@@ -129,7 +129,7 @@ function VaccinationTimeline({ hatchDate, plan, recordedInputs, readOnly }: { ha
       <div className="relative px-2" style={{ minWidth: `max(100%, ${totalSteps * 7 + 1}rem)` }}>
         {totalSteps > 1 && <div className="pointer-events-none absolute top-3.5 h-0.5 rounded-full bg-border" style={{ insetInline: `${50 / totalSteps}%` }} aria-hidden="true" />}
         <ol className="relative flex items-start">
-          {plan.map(item => <TimelineStep key={item.id} item={item} readOnly={readOnly} />)}
+          {plan.map(item => <TimelineStep key={item.id} item={item} recordedInput={recordedInputs.find(input => input.id === item.completedInputLogId)} readOnly={readOnly} />)}
           {additionalVaccines.map(input => <RecordedVaccineStep key={`input-${input.id}`} input={input} hatchDate={hatchDate} />)}
         </ol>
       </div>
@@ -150,9 +150,10 @@ function RecordedVaccineStep({ input, hatchDate }: { input: FarmInputLog; hatchD
   </li>;
 }
 
-function TimelineStep({ item, readOnly }: { item: VaccinationPlanItem; readOnly: boolean }) {
+function TimelineStep({ item, recordedInput, readOnly }: { item: VaccinationPlanItem; recordedInput?: FarmInputLog; readOnly: boolean }) {
   const { display: displayText } = useDisplayLocale();
   const done = item.status === "COMPLETED";
+  const date = done ? item.completedAt ?? recordedInput?.recordedAt : item.dueDate;
   const overdue = item.displayState === "OVERDUE";
   const dueToday = item.displayState === "DUE_TODAY";
   const StatusIcon = done ? Check : overdue || dueToday ? TriangleAlert : Clock3;
@@ -164,7 +165,7 @@ function TimelineStep({ item, readOnly }: { item: VaccinationPlanItem; readOnly:
     <div className="mx-auto mt-1.5 min-w-0 max-w-32">
       <p className="text-xs font-bold leading-4 wrap-anywhere">{item.vaccineName}</p>
       <p className="text-xs leading-4 text-muted-foreground">D{item.ageDay}</p>
-      <p className="truncate text-xs leading-4 text-muted-foreground">{formatDate(item.dueDate)}</p>
+      <p className="text-xs leading-4 text-muted-foreground">{displayText(done ? "Recorded" : "Due")}: {formatDate(date)}</p>
       {!readOnly && item.status === "SCHEDULED" && <div className="mt-1"><VaccinationConfirmButton item={item} compact /></div>}
     </div>
   </li>;

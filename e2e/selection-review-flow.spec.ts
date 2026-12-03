@@ -1646,3 +1646,51 @@ test("the handler can still open Sync History from the mobile profile", async ({
   await page.getByRole("button", { name: "Sync history", exact: true }).click();
   await expect(page.getByRole("dialog", { name: "Sync history" })).toBeVisible();
 });
+
+test("manager report does not present an unspecified behavior count as zero", async ({ page }) => {
+  const payload = reportPayload();
+  payload.healthEvents = [
+    { sourceEventId: 1, eventDate: "2026-01-05", eventType: "BEHAVIOR_OBSERVATION", title: "Staying away", affectedCount: 0, severity: "LOW", details: "One bird stayed apart.", tags: null, recordedBy: 2 },
+    { sourceEventId: 2, eventDate: "2026-01-06", eventType: "HEALTH_CONCERN", title: "Limping", affectedCount: 1, severity: "MINOR", details: "One bird limped.", tags: null, recordedBy: 2 },
+  ];
+  await mockReviewBackend(page, { userId: 1, email: "manager@example.test", fullName: "Fixture Manager", role: "MANAGER", farmId: 1 }, { payload, noReviews: true });
+  await page.goto("/batches/2/selection");
+  await page.getByRole("tab", { name: "Health & vaccination" }).click();
+  const report = page.locator("#report-health");
+  await expect(report).toContainText("One bird stayed apart.");
+  await expect(report).not.toContainText("0 birds");
+  await expect(report).toContainText("1 bird");
+});
+
+test("batch schedule distinguishes recorded vaccine dates from due dates", async ({ page }) => {
+  const completed = { ...vaccine(1, "COMPLETED"), completedAt: "2026-01-05T12:00:00Z" };
+  const scheduled = vaccine(2, "SCHEDULED");
+  await mockReviewBackend(page, { userId: 1, email: "manager@example.test", fullName: "Fixture Manager", role: "MANAGER", farmId: 1 }, { plan: [completed, scheduled] });
+  await page.route("**/api/backend/batches/2/overview", route => route.fulfill({ json: { batch, latestIndicator: null, recentRecords: [], activeAlerts: [] } }));
+  await page.goto("/batches/2");
+  const timeline = page.getByLabel("1 of 2 vaccination steps completed");
+  const given = timeline.locator("li").filter({ hasText: "Dose 1" });
+  const upcoming = timeline.locator("li").filter({ hasText: "Dose 2" });
+  await expect(given).toContainText("Recorded: Jan 5, 2026");
+  await expect(given).not.toContainText("Jan 7, 2026");
+  await expect(upcoming).toContainText("Due: Jan 14, 2026");
+});
+
+test("manager event log marks a behavior count as not recorded", async ({ page }) => {
+  await mockReviewBackend(page, { userId: 1, email: "manager@example.test", fullName: "Fixture Manager", role: "MANAGER", farmId: 1 });
+  const events = [
+    { id: 1, eventType: "BEHAVIOR_OBSERVATION", title: "Staying away", eventDate: "2026-11-21", affectedCount: 0, details: "One bird stayed apart.", handlerName: "Handler", concernLevel: "LOW" },
+    { id: 2, eventType: "HEALTH_CONCERN", title: "Limping", eventDate: "2026-11-22", affectedCount: 1, details: "One bird limped.", handlerName: "Handler", concernLevel: "LOW" },
+  ];
+  await page.route("**/api/backend/batches/2/events/report?*", route => route.fulfill({ json: { totalRecords: 2, categoryDistribution: {}, overTime: [] } }));
+  await page.route("**/api/backend/batches/2/events/page?*", route => route.fulfill({ json: { items: events, page: 0, totalItems: 2, totalPages: 1, hasPrevious: false, hasNext: false } }));
+  await page.goto("/batches/2/data-entry?view=history");
+  const table = page.getByRole("region", { name: "Event records table" });
+  const behavior = table.getByRole("row").filter({ hasText: "Staying away" });
+  await expect(behavior).toContainText("Not recorded");
+  await expect(table.getByRole("row").filter({ hasText: "Limping" })).toContainText("1");
+  await behavior.getByRole("button", { name: "Staying away" }).click();
+  const details = page.getByRole("dialog", { name: "Staying away" });
+  await expect(details).toContainText("Affected: Not recorded");
+  await expect(details).toContainText("One bird stayed apart.");
+});
