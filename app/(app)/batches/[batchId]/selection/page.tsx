@@ -25,6 +25,7 @@ import { farmBatchAgeDays, formatDate, formatDateTime, todayIso } from "@/lib/fo
 import { inventoryApi, selectionReviewApi } from "@/lib/api";
 import { financeCurrencyGroups, formatReviewAmount, missingProductCostCount, reportCostMetric } from "@/lib/selection-review-finance";
 import { collectDeathNotes, fetchDeathEvents } from "@/lib/death-summary";
+import { affectedCountIsUnspecified } from "@/lib/event-display";
 import type { ManagerReviewStatus, SelectionReviewPayload, SelectionReviewProductUse, SelectionReviewResponse, VaccinationPlanItem } from "@/lib/types";
 import { useCreateSelectionReview, useFinalizeSelectionReview, useSelectionReviewPreview, useSelectionReviews } from "@/hooks/use-selection-review";
 import { useSelectionSessions } from "@/hooks/use-selection-sessions";
@@ -409,7 +410,7 @@ function HealthHistory({ events }: { events: SelectionReviewPayload["healthEvent
     const tone = healthEventTone(event.eventType);
     return <div key={event.sourceEventId} className={cn("min-w-0 space-y-2 p-4", tone.row)}>
       <p className={cn("flex min-w-0 items-start gap-2 font-semibold leading-6", tone.title)}><span className={cn("mt-2 size-2 shrink-0 rounded-full", tone.dot)} aria-hidden="true" /><span className="min-w-0 break-words">{event.title}</span></p>
-      <p className="flex flex-wrap gap-x-3 gap-y-1 text-sm text-muted-foreground"><span>{event.affectedCount} {displayText("birds")}</span><span>{formatDate(event.eventDate)}</span>{event.severity && <span>{event.severity}</span>}</p>
+      <p className="flex flex-wrap gap-x-3 gap-y-1 text-sm text-muted-foreground">{!affectedCountIsUnspecified(event) && <span>{event.affectedCount} {displayText(event.affectedCount === 1 ? "bird" : "birds")}</span>}<span>{formatDate(event.eventDate)}</span>{event.severity && <span>{event.severity}</span>}</p>
       {event.details && <p className="break-words text-sm leading-6">{event.details}</p>}
     </div>;
   });
@@ -532,7 +533,7 @@ function VaccinationReviewRow({ item }: { item: VaccinationPlanItem }) {
       </span>
       <div className="min-w-0 flex-1">
         <p className="text-sm font-semibold wrap-anywhere">{item.vaccineName}</p>
-        <p className="mt-0.5 text-xs text-muted-foreground">D{item.ageDay} · {formatDate(item.status === "COMPLETED" ? item.completedAt ?? item.dueDate : item.dueDate)}</p>
+        <p className="mt-0.5 text-xs text-muted-foreground">D{item.ageDay} · {displayText(item.status === "COMPLETED" ? "Recorded" : "Due")}: {formatDate(item.status === "COMPLETED" ? item.completedAt : item.dueDate)}</p>
       </div>
     </li>
   );
