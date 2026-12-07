@@ -27,7 +27,7 @@ const MOVEMENT_LABELS: Record<string, string> = {
 };
 const peso = new Intl.NumberFormat("en-PH", { style: "currency", currency: "PHP" });
 
-export function StockMovementHistory({ initialProductId }: { initialProductId?: number }) {
+export function StockMovementHistory({ initialProductId, editable = false }: { initialProductId?: number; editable?: boolean }) {
   const { display } = useLocale();
   const [productId, setProductId] = useState(initialProductId);
   const [page, setPage] = useState(0);
@@ -84,14 +84,14 @@ export function StockMovementHistory({ initialProductId }: { initialProductId?: 
     <section aria-label={display("Stock movement history")} className="space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 className="text-base font-semibold">{display("Stock movement history")}</h2>
-        <NativeSelect aria-label={display("Filter stock movements by product")} selectClassName="min-h-11" value={productId ?? "all"} onChange={event => {
+        {!editable && <NativeSelect aria-label={display("Filter stock movements by product")} selectClassName="min-h-11" value={productId ?? "all"} onChange={event => {
           setProductId(event.target.value === "all" ? undefined : Number(event.target.value));
           setPage(0);
         }}>
           <option value="all">{display("All products")}</option>
           {productId != null && !names.has(productId) && <option value={productId}>{display("Product")} #{productId}</option>}
           {products?.map(product => <option key={product.id} value={product.id}>{product.brandName}</option>)}
-        </NativeSelect>
+        </NativeSelect>}
       </div>
       {isPending && <p role="status" className="text-sm text-muted-foreground">{display("Loading stock movements…")}</p>}
       {isError && <div role="alert" className="flex flex-wrap items-center gap-2 text-sm text-destructive">
@@ -113,7 +113,7 @@ export function StockMovementHistory({ initialProductId }: { initialProductId?: 
               <p className="text-muted-foreground">{display(movementName)} · {formatDate(date)}</p>
               <div className="mt-1 flex flex-wrap gap-x-3 gap-y-1">
                 {movement.financialTransactionId != null && <Link href={financeUrl} className="inline-flex min-h-9 items-center font-medium text-primary underline underline-offset-4">{display("View cash purchase")}</Link>}
-                {movement.movementType === "STOCK_IN" && <Button type="button" variant="link" className="h-9 px-0 font-medium" onClick={() => openEditStock(movement)}>{display("Edit stock")}</Button>}
+                {editable && movement.movementType === "STOCK_IN" && <Button type="button" variant="link" className="h-9 px-0 font-medium" onClick={() => openEditStock(movement)}>{display("Edit stock")}</Button>}
               </div>
             </div>
             <div className="min-w-0 text-right tabular-nums">

@@ -726,6 +726,8 @@ const tagalogText: Record<string, string> = {
   "History views": "Mga tanaw ng kasaysayan",
   "Product use": "Paggamit ng produkto",
   "Stock movements": "Galaw ng suplay",
+  "Select stock entry": "Pumili ng tala ng suplay",
+  "Choose a stock addition to edit.": "Pumili ng idinagdag na suplay na babaguhin.",
   "Stock movement history": "Kasaysayan ng galaw ng suplay",
   "Filter stock movements by product": "Salain ang galaw ng suplay ayon sa produkto",
   "All products": "Lahat ng produkto",

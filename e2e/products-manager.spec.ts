@@ -232,7 +232,7 @@ test("manager can edit product details after an accidental submission", async ({
   expect(updated).toMatchObject({ brandName: "Vaccine A corrected", productName: "Booster", reorderLevel: 3, stockUnit: "vial", allowFractionalQuantity: false });
 });
 
-test("manager can edit a stock purchase directly from stock history", async ({ page }) => {
+test("manager can edit a stock purchase in a modal from inventory", async ({ page }) => {
   await mockManagerBackend(page);
   let corrected: Record<string, unknown> | null = null;
   const product = { id: 2, brandName: "Vaccine A", productType: "VACCINE", stockUnit: "vial", stockOnHand: 10, active: true, allowFractionalQuantity: false, lowStock: false };
@@ -249,7 +249,8 @@ test("manager can edit a stock purchase directly from stock history", async ({ p
   await page.goto("/inputs");
   await page.getByRole("button", { name: "More actions for Vaccine A" }).first().click();
   await page.getByRole("menuitem", { name: "Edit stock", exact: true }).click();
-  const history = page.getByRole("region", { name: "Stock movement history" });
+  const selection = page.getByRole("dialog", { name: "Select stock entry" });
+  const history = selection.getByRole("region", { name: "Stock movement history" });
   await history.getByRole("button", { name: "Edit stock" }).click();
   const dialog = page.getByRole("dialog", { name: "Edit stock" });
   await dialog.getByLabel("Quantity").fill("8");
@@ -258,6 +259,11 @@ test("manager can edit a stock purchase directly from stock history", async ({ p
 
   await expect(dialog).toBeHidden();
   expect(corrected).toMatchObject({ quantity: 8, purchaseUnitCost: 12, freeOfCharge: false, notes: "Original purchase" });
+  await selection.getByRole("button", { name: "Close" }).click();
+  await expect(page.getByRole("tab", { name: "Inventory" })).toHaveAttribute("aria-selected", "true");
+  await page.getByRole("tab", { name: /History/ }).click();
+  await page.getByRole("button", { name: "Stock movements" }).click();
+  await expect(page.getByRole("region", { name: "Stock movement history" }).getByRole("button", { name: "Edit stock" })).toHaveCount(0);
 });
 
 test("manager sets a low-stock threshold for an existing product", async ({ page }) => {
