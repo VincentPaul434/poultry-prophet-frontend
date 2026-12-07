@@ -439,7 +439,7 @@ export async function listArchivedCopies(userId: number, farmId: number) {
   const tx = db.transaction([OUTBOX_STORE], "readonly");
   const all = await requestResult(tx.objectStore(OUTBOX_STORE).index("byUserFarm").getAll([userId, farmId])) as OutboxOperation[];
   await transactionDone(tx);
-  return all.filter((item) => item.status === "ARCHIVED" && (item.entityType === "VACCINATION_SCHEDULE" || item.entityType === "TASK_STATUS" || item.entityType === "DAILY_RECORD"))
+  return all.filter((item) => item.status === "ARCHIVED" && (item.entityType === "VACCINATION_SCHEDULE" || item.entityType === "TASK_STATUS" || item.entityType === "DAILY_RECORD" || item.entityType === "BATCH_EVENT"))
     .sort((a, b) => b.sequence - a.sequence);
 }
 
@@ -628,6 +628,37 @@ export async function archiveDuplicateMeasurement(operationId: string, userId: n
 }
 
 export type DeathObservation = "SIGNS" | "NO_SIGNS" | "UNKNOWN";
+
+/** Only a server-rejected event with a specific date error can be corrected here. */
+export function rejectedEventDateBounds(item: OutboxOperation) {
+  if (item.entityType !== "BATCH_EVENT" || item.status !== "REJECTED") return null;
+  const match = /^Date must be between (\d{4}-\d{2}-\d{2}) and (\d{4}-\d{2}-\d{2})$/.exec(item.lastErrorMessage ?? "");
+  return match ? { min: match[1], rejectedThrough: match[2] } : null;
+}
+
+/** Preserve the rejected command and insert a newly identified correction at its queue position. */
+export async function correctRejectedEventDate(operationId: string, userId: number, farmId: number, date: string, latestDate: string, replacementId: string) {
+  const validDate = (value: string) => /^\d{4}-\d{2}-\d{2}$/.test(value)
+    && Number.isFinite(Date.parse(`${value}T00:00:00Z`)) && new Date(`${value}T00:00:00Z`).toISOString().slice(0, 10) === value;
+  if (!validDate(date) || !validDate(latestDate)) throw new Error("Choose a valid event date.");
+  if (!/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(replacementId) || replacementId === operationId) throw new Error("Could not create a new record identity.");
+  const db = await openDatabase();
+  const tx = db.transaction([OUTBOX_STORE], "readwrite");
+  const store = tx.objectStore(OUTBOX_STORE);
+  const existing = await requestResult(store.get(operationId)) as OutboxOperation | undefined;
+  const replacement = await requestResult(store.get(replacementId)) as OutboxOperation | undefined;
+  const bounds = existing ? rejectedEventDateBounds(existing) : null;
+  if (!existing || replacement || existing.userId !== userId || existing.farmId !== farmId || !bounds || date < bounds.min || date > latestDate) {
+    await transactionDone(tx);
+    throw new Error("Choose a date within the batch's valid range, then try again.");
+  }
+  store.put({ ...existing, status: "ARCHIVED", archivedAt: new Date().toISOString(), leaseOwner: undefined, leaseUntil: undefined });
+  store.put({ ...existing, operationId: replacementId, payload: { ...existing.payload, operationId: replacementId, eventDate: date },
+    status: "PENDING", attemptCount: 0, nextAttemptAt: undefined, lastAttemptAt: undefined,
+    lastErrorCode: undefined, lastErrorMessage: undefined, leaseOwner: undefined, leaseUntil: undefined, archivedAt: undefined });
+  await transactionDone(tx);
+  emitChanged();
+}
 
 /** Only an unstructured legacy death rejected for missing observation is editable here. */
 export function canCorrectRejectedDeathObservation(item: OutboxOperation) {

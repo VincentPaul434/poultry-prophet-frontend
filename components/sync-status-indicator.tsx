@@ -60,6 +60,18 @@ function measurementDetails(item: OutboxOperation, taglish: boolean): string[] {
   });
 }
 
+function eventCopyDetails(item: OutboxOperation, taglish: boolean): string[] {
+  return [
+    typeof item.payload.title === "string" ? item.payload.title : null,
+    typeof item.payload.eventDate === "string" ? `${taglish ? "Petsa" : "Date"}: ${item.payload.eventDate}` : null,
+    typeof item.payload.eventType === "string" ? `${taglish ? "Uri" : "Type"}: ${item.payload.eventType}` : null,
+    typeof item.payload.affectedCount === "number" ? `${taglish ? "Bilang" : "Affected"}: ${item.payload.affectedCount}` : null,
+    typeof item.payload.severityLabel === "string" ? `${taglish ? "Antas" : "Concern"}: ${item.payload.severityLabel}` : null,
+    typeof item.payload.details === "string" ? item.payload.details : null,
+    typeof item.payload.tags === "string" ? item.payload.tags : null,
+  ].filter((line): line is string => Boolean(line));
+}
+
 type SyncStatusProps = {
   handlerHistory?: { open: boolean; onOpenChange: (open: boolean) => void };
 };
@@ -68,7 +80,7 @@ export function SyncStatusIndicator({ handlerHistory }: SyncStatusProps) {
   const { display: displayText } = useDisplayLocale();
   const { snapshot, syncNow } = useOfflineSync();
   const { user } = useAuth();
-  const { language, t } = useLocale();
+  const { language } = useLocale();
   const taglish = language === "taglish";
   const [issuesOpen, setIssuesOpen] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -208,7 +220,7 @@ export function SyncStatusIndicator({ handlerHistory }: SyncStatusProps) {
               </li>
             ))}
           </ul>
-          {archivedCopies.length > 0 && <details className="rounded-md border p-3 text-sm"><summary className="min-h-11 cursor-pointer font-semibold">{taglish ? "Mga kopyang hindi na ipapadala" : "Copies not being sent"} ({archivedCopies.length})</summary><ul className="divide-y">{archivedCopies.map((item) => <li key={item.operationId} className="py-2"><p className="font-medium">{item.entityType === "TASK_STATUS" ? `${taglish ? "Gawain" : "Task"} #${String(item.payload.taskId ?? "?")}` : item.entityType === "DAILY_RECORD" ? (taglish ? "Sukat" : "Measurement") : scheduleName(item)} · Batch {item.batchId}</p><p className="text-muted-foreground">{taglish ? "Naka-save sa device na ito." : "Saved on this device."}</p>{item.entityType === "TASK_STATUS" && typeof item.payload.note === "string" && item.payload.note.trim() && <p className="whitespace-pre-wrap break-words">{taglish ? "Mensahe" : "Message"}: {item.payload.note}</p>}{item.entityType === "DAILY_RECORD" && measurementDetails(item, taglish).map((line, index) => <p className="whitespace-pre-wrap break-words" key={index}>{line}</p>)}{item.entityType === "VACCINATION_SCHEDULE" && scheduleSteps(item).map((step, index) => <p className="text-muted-foreground" key={`${index}-${step}`}>{step}</p>)}</li>)}</ul></details>}
+          {archivedCopies.length > 0 && <details className="rounded-md border p-3 text-sm"><summary className="min-h-11 cursor-pointer font-semibold">{taglish ? "Mga kopyang hindi na ipapadala" : "Copies not being sent"} ({archivedCopies.length})</summary><ul className="divide-y">{archivedCopies.map((item) => <li key={item.operationId} className="py-2"><p className="font-medium">{item.entityType === "TASK_STATUS" ? `${taglish ? "Gawain" : "Task"} #${String(item.payload.taskId ?? "?")}` : item.entityType === "DAILY_RECORD" ? (taglish ? "Sukat" : "Measurement") : item.entityType === "BATCH_EVENT" ? (taglish ? "Pangyayari" : "Event") : scheduleName(item)} · Batch {item.batchId}</p><p className="text-muted-foreground">{taglish ? "Naka-save sa device na ito." : "Saved on this device."}</p>{item.entityType === "TASK_STATUS" && typeof item.payload.note === "string" && item.payload.note.trim() && <p className="whitespace-pre-wrap break-words">{taglish ? "Mensahe" : "Message"}: {item.payload.note}</p>}{item.entityType === "DAILY_RECORD" && measurementDetails(item, taglish).map((line, index) => <p className="whitespace-pre-wrap break-words" key={index}>{line}</p>)}{item.entityType === "BATCH_EVENT" && eventCopyDetails(item, taglish).map((line, index) => <p className="whitespace-pre-wrap break-words" key={index}>{line}</p>)}{item.entityType === "VACCINATION_SCHEDULE" && scheduleSteps(item).map((step, index) => <p className="text-muted-foreground" key={`${index}-${step}`}>{step}</p>)}</li>)}</ul></details>}
         </DialogContent>
       </Dialog>
     </>

@@ -34,7 +34,7 @@ const EVENT_TYPES: EventType[] = [
 ];
 
 type EventFilterState = {
-  period: "7d" | "30d" | "90d" | "custom";
+  period: "all" | "7d" | "30d" | "90d" | "custom";
   start?: string;
   end?: string;
   type: "ALL" | EventType;
@@ -52,7 +52,7 @@ function readEventFilters(searchParams: ReturnType<typeof useSearchParams>): Eve
   const concern = searchParams.get("concern");
   const view = searchParams.get("view");
   return {
-    period: period === "7d" || period === "90d" || period === "custom" ? period : "30d",
+    period: period === "7d" || period === "30d" || period === "90d" || period === "custom" ? period : "all",
     start: searchParams.get("start") ?? undefined,
     end: searchParams.get("end") ?? undefined,
     type: type && EVENT_TYPES.includes(type as EventType) ? type as EventType : "ALL",
@@ -66,6 +66,7 @@ function readEventFilters(searchParams: ReturnType<typeof useSearchParams>): Eve
 }
 
 function eventDates(filters: EventFilterState) {
+  if (filters.period === "all") return { start: undefined, end: undefined };
   if (filters.period === "custom") return { start: filters.start, end: filters.end };
   const end = todayIso();
   return { start: shiftCalendarDate(end, -(filters.period === "7d" ? 6 : filters.period === "90d" ? 89 : 29)), end };
@@ -80,7 +81,7 @@ function updateEventUrl(
   const next = { ...readEventFilters(current), ...patch };
   const params = new URLSearchParams(current.toString());
   const values: Record<string, string | undefined> = {
-    period: next.period === "30d" ? undefined : next.period,
+    period: next.period === "all" ? undefined : next.period,
     start: next.period === "custom" ? next.start : undefined,
     end: next.period === "custom" ? next.end : undefined,
     type: next.type === "ALL" ? undefined : next.type,
@@ -259,13 +260,13 @@ function ManagerEventReport({ batchId, readOnly }: { batchId: string; readOnly: 
   const currentRow = rows.find((row) => row.id === openedEvent?.id);
   const selected = currentRow && (currentRow.deathCauseRevision ?? 0) >= (openedEvent?.deathCauseRevision ?? 0) ? currentRow : openedEvent;
 
-  const activeFilterCount = Number(filters.period !== "30d") + Number(filters.type !== "ALL") + Number(filters.handlerId !== "ALL") + Number(filters.concern !== "ALL") + Number(filters.populationOnly);
+  const activeFilterCount = Number(filters.period !== "all") + Number(filters.type !== "ALL") + Number(filters.handlerId !== "ALL") + Number(filters.concern !== "ALL") + Number(filters.populationOnly);
   const hasActiveFilters = activeFilterCount > 0 || Boolean(filters.search.trim());
   const emptyTitle = filters.page > 0 ? "No events on this page" : hasActiveFilters ? "No matching events" : "No events in this period";
-  const emptyDescription = filters.page > 0 ? "Return to the first page to see available events." : hasActiveFilters ? "No events match these filters. Try a different search or change your filters." : "No events were recorded in the last 30 days.";
+  const emptyDescription = filters.page > 0 ? "Return to the first page to see available events." : hasActiveFilters ? "No events match these filters. Try a different search or change your filters." : "No events have been recorded for this batch yet.";
   const emptyAction = filters.page > 0
     ? <Button type="button" variant="outline" className="min-h-11" onClick={() => updateEventUrl(router, pathname, searchParams, { page: 0 })}>{displayText("Go to first page")}</Button>
-    : hasActiveFilters ? <Button type="button" variant="outline" className="min-h-11" onClick={() => updateEventUrl(router, pathname, searchParams, { period: "30d", start: undefined, end: undefined, type: "ALL", handlerId: "ALL", concern: "ALL", search: "", populationOnly: false, page: 0 })}>{displayText("Clear search and filters")}</Button> : undefined;
+    : hasActiveFilters ? <Button type="button" variant="outline" className="min-h-11" onClick={() => updateEventUrl(router, pathname, searchParams, { period: "all", start: undefined, end: undefined, type: "ALL", handlerId: "ALL", concern: "ALL", search: "", populationOnly: false, page: 0 })}>{displayText("Clear search and filters")}</Button> : undefined;
 
   const summaryMetrics = [
     { label: "Records", value: data?.totalRecords ?? "—" },
@@ -282,7 +283,7 @@ function ManagerEventReport({ batchId, readOnly }: { batchId: string; readOnly: 
           <DialogHeader><DialogTitle>{displayText("Filter events")}</DialogTitle><DialogDescription>{displayText("Choose which events to show. Changes apply immediately.")}</DialogDescription></DialogHeader>
           <div className="grid gap-4">
             <label className="grid gap-2 text-sm font-medium">{displayText("Period")}
-              <NativeSelect aria-label={displayText("Filter event period")} className="w-full" selectClassName="min-h-11" value={filters.period} onChange={(event) => updateEventUrl(router, pathname, searchParams, { period: event.target.value as EventFilterState["period"], page: 0 })}><option value="7d">{displayText("Last 7 days")}</option><option value="30d">{displayText("Last 30 days")}</option><option value="90d">{displayText("Last 90 days")}</option><option value="custom">{displayText("Custom range")}</option></NativeSelect>
+              <NativeSelect aria-label={displayText("Filter event period")} className="w-full" selectClassName="min-h-11" value={filters.period} onChange={(event) => updateEventUrl(router, pathname, searchParams, { period: event.target.value as EventFilterState["period"], page: 0 })}><option value="all">{displayText("All time")}</option><option value="7d">{displayText("Last 7 days")}</option><option value="30d">{displayText("Last 30 days")}</option><option value="90d">{displayText("Last 90 days")}</option><option value="custom">{displayText("Custom range")}</option></NativeSelect>
             </label>
             {filters.period === "custom" && <div className="grid grid-cols-1 gap-4 sm:grid-cols-2"><label className="grid gap-2 text-sm font-medium">{displayText("Start date")}<Input aria-label={displayText("Event report start date")} type="date" value={filters.start ?? ""} onChange={(event) => updateEventUrl(router, pathname, searchParams, { start: event.target.value, page: 0 })} className="min-h-11" /></label><label className="grid gap-2 text-sm font-medium">{displayText("End date")}<Input aria-label={displayText("Event report end date")} type="date" value={filters.end ?? ""} onChange={(event) => updateEventUrl(router, pathname, searchParams, { end: event.target.value, page: 0 })} className="min-h-11" /></label></div>}
             <label className="grid gap-2 text-sm font-medium">{displayText("Event type")}<NativeSelect aria-label={displayText("Filter event type")} className="w-full" selectClassName="min-h-11" value={filters.type} onChange={(event) => updateEventUrl(router, pathname, searchParams, { type: event.target.value as EventFilterState["type"], page: 0 })}><option value="ALL">{displayText("All event types")}</option>{EVENT_TYPES.map((type) => <option key={type} value={type}>{displayText(eventLabel(type))}</option>)}</NativeSelect></label>
@@ -290,7 +291,7 @@ function ManagerEventReport({ batchId, readOnly }: { batchId: string; readOnly: 
             <label className="grid gap-2 text-sm font-medium">{displayText("Concern level")}<NativeSelect aria-label={displayText("Filter concern level")} className="w-full" selectClassName="min-h-11" value={filters.concern} onChange={(event) => updateEventUrl(router, pathname, searchParams, { concern: event.target.value as EventFilterState["concern"], page: 0 })}><option value="ALL">{displayText("All concern levels")}</option><option value="LOW">{displayText("Low")}</option><option value="MEDIUM">{displayText("Medium")}</option><option value="HIGH">{displayText("High")}</option><option value="UNRATED">{displayText("Unrated")}</option></NativeSelect></label>
             <label className="flex min-h-11 items-center gap-3 text-sm font-medium"><input type="checkbox" checked={filters.populationOnly} onChange={(event) => updateEventUrl(router, pathname, searchParams, { populationOnly: event.target.checked, page: 0 })} className="size-4 accent-primary" /> {displayText("Population only")}</label>
           </div>
-          <DialogFooter><Button type="button" variant="outline" onClick={() => updateEventUrl(router, pathname, searchParams, { period: "30d", start: undefined, end: undefined, type: "ALL", handlerId: "ALL", concern: "ALL", populationOnly: false, page: 0 })}>{displayText("Reset filters")}</Button><DialogClose render={<Button type="button" />}>{displayText("Done")}</DialogClose></DialogFooter>
+          <DialogFooter><Button type="button" variant="outline" onClick={() => updateEventUrl(router, pathname, searchParams, { period: "all", start: undefined, end: undefined, type: "ALL", handlerId: "ALL", concern: "ALL", populationOnly: false, page: 0 })}>{displayText("Reset filters")}</Button><DialogClose render={<Button type="button" />}>{displayText("Done")}</DialogClose></DialogFooter>
         </DialogContent>
       </Dialog>
     </div>

@@ -26,6 +26,9 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { NativeSelect } from "@/components/ui/native-select";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { PageContainer, PageHeader } from "@/components/page-header";
+import { RejectedEventAlerts } from "@/components/rejected-event-alerts";
+import { useOfflineSync } from "@/lib/offline-sync-provider";
+import { rejectedEventDateBounds } from "@/lib/offline-db";
 
 const severityConfig: Record<Severity, { label: string; badgeClass: string; statClass: string }> = {
   INFO: { label: "Info", badgeClass: "border-primary/20 bg-primary/10 text-primary", statClass: "text-primary" },
@@ -36,6 +39,7 @@ const severityConfig: Record<Severity, { label: string; badgeClass: string; stat
 export default function AlertsPage() {
   const { display: displayText } = useDisplayLocale();
   const { isManager, authRequired } = useAuth();
+  const { snapshot } = useOfflineSync();
   const [showAll, setShowAll] = useState(false);
   const [page, setPage] = useState(0);
   const [severity, setSeverity] = useState<Severity | "ALL">("ALL");
@@ -84,7 +88,7 @@ export default function AlertsPage() {
   }
 
   return (
-    <PageContainer className="flex h-full min-h-[calc(100dvh-8rem)] min-w-0 flex-col gap-4 sm:gap-5">
+    <PageContainer className="flex min-h-[calc(100dvh-8rem)] min-w-0 flex-col gap-4 pb-[calc(6.5rem+env(safe-area-inset-bottom))] sm:gap-5 md:h-full md:pb-0">
       <div className="flex flex-col gap-4">
         <PageHeader
           title={displayText("Alerts")}
@@ -130,6 +134,7 @@ export default function AlertsPage() {
         </div>
       </div>
 
+      <RejectedEventAlerts />
       {incubationAttention.isError && <Alert variant="destructive"><Bell /><AlertTitle>{displayText("Incubation reminders unavailable")}</AlertTitle><AlertDescription>{incubationErrorMessage} <Button type="button" variant="outline" size="sm" disabled={incubationAttention.isFetching} onClick={() => incubationAttention.refetch()}>{displayText("Try again")}</Button></AlertDescription></Alert>}
       {visibleHatchReminders.length > 0 && <section aria-labelledby="incubation-reminders-heading" className="space-y-3 rounded-xl border border-warning-border bg-card p-4">
         <div><h2 id="incubation-reminders-heading" className="font-semibold">{displayText("Incubation needs attention")}</h2><p className="mt-1 text-sm text-muted-foreground">{displayText("These reminders clear when the hatch results or batch are recorded.")}</p></div>
@@ -160,7 +165,7 @@ export default function AlertsPage() {
         </Alert>
       )}
 
-      {alerts.data && items.length === 0 && visibleHatchReminders.length === 0 && !incubationAttention.isLoading && !incubationAttention.isError && (
+      {alerts.data && items.length === 0 && visibleHatchReminders.length === 0 && !snapshot.items.some(rejectedEventDateBounds) && !incubationAttention.isLoading && !incubationAttention.isError && (
         <Card className="border-dashed shadow-none">
           <CardContent className="flex flex-col items-center gap-3 p-10 text-center sm:p-16">
             <div className="flex justify-center">

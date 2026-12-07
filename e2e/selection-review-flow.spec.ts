@@ -813,6 +813,97 @@ test.describe("Selection review decision flow", () => {
     await expect(page.getByText("Supporting details", { exact: true })).toHaveCount(0);
   });
 
+  test("shows synced handler product use to a manager", async ({ page, browser }) => {
+    test.setTimeout(60_000);
+    const manager: Profile = { userId: 1, email: "manager@example.test", fullName: "Fixture Manager", role: "MANAGER", farmId: 1 };
+    const handler: Profile = { userId: 2, email: "handler@example.test", fullName: "Fixture Handler", role: "HANDLER", farmId: 1 };
+    const handlerContext = await browser.newContext({ viewport: { width: 390, height: 844 }, serviceWorkers: "block" });
+    const handlerPage = await handlerContext.newPage();
+    let saved: Record<string, unknown> | null = null;
+    const product = { id: 8, brandName: "Handler feed", productType: "FEED", stockUnit: "kg", stockOnHand: 20, active: true, lowStock: false, allowFractionalQuantity: true };
+    try {
+      await mockReviewBackend(page, manager);
+      await mockReviewBackend(handlerPage, handler);
+      await page.route("**/api/backend/batches/2/overview", route => route.fulfill({ json: { batch, latestIndicator: null, recentRecords: [], activeAlerts: [] } }));
+      for (const client of [page, handlerPage]) {
+        await client.route("**/api/backend/inputs/page?*", route => {
+          const items = saved ? [saved] : [];
+          return route.fulfill({ json: { items, page: 0, size: 20, totalItems: items.length, totalPages: items.length ? 1 : 0, hasPrevious: false, hasNext: false } });
+        });
+        await client.route("**/api/backend/inventory/products?*", route => route.fulfill({ json: [product] }));
+      }
+      await handlerPage.route("**/api/backend/version", route => route.fulfill({ json: { application: "poultry-prophet", version: "e2e", environment: "test", offlineCapabilities: { protocolVersions: [2], commandReceipts: true, schemaReady: true, receiptEntityTypes: ["FARM_INPUT"] } } }));
+      await handlerPage.route("**/api/backend/sync/v2/operations", route => {
+        const operations = route.request().postDataJSON().operations as Array<{ operationId: string; entityType: string; payload: Record<string, unknown> }>;
+        const results = operations.map(operation => {
+          if (operation.entityType !== "FARM_INPUT") return { operationId: operation.operationId, status: "RETRYABLE" };
+          saved = { ...operation.payload, id: 50, farmId: 1, recordedBy: handler.userId, operationId: operation.operationId, calculatedCost: 30, inventoryStatus: "DEDUCTED" };
+          return { operationId: operation.operationId, status: "APPLIED", serverId: 50, serverTime: new Date().toISOString() };
+        });
+        return route.fulfill({ json: { results } });
+      });
+      await handlerPage.route("**/api/backend/offline/reconcile-snapshot", route => route.fulfill({ json: {
+        scopedBatchIds: [2],
+        workingSet: { userId: 2, farmId: 1, role: "HANDLER", batches: [batch], dashboard: [{ batch }], products: [product], tasks: [], vaccinationPlans: { 2: [] }, overviews: { 2: { batch, recentRecords: [], activeAlerts: [] } }, events: { 2: [] }, inputs: { 2: saved ? [saved] : [] } },
+        reviews: { 2: reportPayload() }, sessions: { 2: [] },
+      } }));
+      await page.clock.install();
+      await page.goto("/inputs");
+      await page.getByRole("tab", { name: /History/ }).click();
+      await expect(page.getByText("No product records match this view.")).toBeVisible();
+      await handlerPage.goto("/batches/2/data-entry?from=batch");
+      await handlerPage.getByRole("button", { name: /Feed or medicine used/ }).click();
+      const dialog = handlerPage.getByRole("dialog", { name: "Product used" });
+      await dialog.getByLabel("Product from farm stock").selectOption("8");
+      await dialog.getByLabel(/Units used/).fill("2");
+      await dialog.getByRole("button", { name: "Save product record" }).click();
+      await expect.poll(() => saved, { timeout: 30_000 }).toMatchObject({ batchId: 2, brandName: "Handler feed", quantity: 2, recordedBy: 2 });
+      await page.bringToFront();
+      await page.clock.fastForward(60_000);
+      const history = page.getByRole("region", { name: "Product history" });
+      await expect(history.getByText("Handler feed").first()).toBeVisible();
+      await expect(history.getByText("2 kg").first()).toBeVisible();
+      await page.goto("/batches/2");
+      await expect(page.getByText("Handler feed").first()).toBeVisible();
+    } finally {
+      await handlerContext.close();
+    }
+  });
+
+  test("shows handler records from all dates and applies the selected period", async ({ page }) => {
+    await mockReviewBackend(page, { userId: 1, email: "manager@example.test", fullName: "Fixture Manager", role: "MANAGER", farmId: 1 });
+    const events = [
+      { id: 1, handlerName: "Fixture Handler", eventType: "HEALTH_CONCERN", title: "Older handler record", eventDate: "2020-01-01", affectedCount: 1 },
+      { id: 2, handlerName: "Fixture Handler", eventType: "MISSING", title: "Recent handler record", eventDate: new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Manila" }), affectedCount: 1 },
+    ];
+    const matching = (url: string) => {
+      const params = new URL(url).searchParams;
+      return events.filter(event => (!params.get("start") || event.eventDate >= params.get("start")!) && (!params.get("end") || event.eventDate <= params.get("end")!));
+    };
+    await page.route("**/api/backend/batches/2/events/report?*", route => route.fulfill({ json: { totalRecords: matching(route.request().url()).length } }));
+    await page.route("**/api/backend/batches/2/events/page?*", route => {
+      const items = matching(route.request().url());
+      return route.fulfill({ json: { items, page: 0, totalItems: items.length, totalPages: 1, hasPrevious: false, hasNext: false } });
+    });
+    await page.goto("/batches/2/data-entry?view=history");
+    const table = page.getByRole("region", { name: "Event records table" });
+    await expect(table).toContainText("Older handler record");
+    await expect(table).toContainText("Recent handler record");
+    await page.getByRole("button", { name: "Older handler record" }).click();
+    await expect(page.getByRole("dialog", { name: "Older handler record" })).toContainText("Fixture Handler");
+    await page.keyboard.press("Escape");
+    await page.getByRole("button", { name: "Filters", exact: true }).click();
+    await page.getByLabel("Filter event period").selectOption("30d");
+    await expect(page).toHaveURL(/period=30d/);
+    await page.getByRole("button", { name: "Done", exact: true }).click();
+    await expect(table).toContainText("Recent handler record");
+    await expect(table).not.toContainText("Older handler record");
+    await page.getByRole("button", { name: "Filters (1)" }).click();
+    await page.getByRole("button", { name: "Reset filters" }).click();
+    await page.getByRole("button", { name: "Done", exact: true }).click();
+    await expect(table).toContainText("Older handler record");
+  });
+
   test("filters event records by type and clears the selection", async ({ page }) => {
     await mockReviewBackend(page, { userId: 1, email: "manager@example.test", fullName: "Fixture Manager", role: "MANAGER", farmId: 1 });
     const events = [{ id: 1, eventType: "HEALTH_DEATH", title: "Health death record", eventDate: "2026-11-08", affectedCount: 10 }, { id: 2, eventType: "MISSING", title: "Missing record", eventDate: "2026-11-08", affectedCount: 2 }];
@@ -853,7 +944,7 @@ test.describe("Selection review decision flow", () => {
     await expect(page.getByRole("heading", { name: "Event Log" })).toBeVisible({ timeout: 20_000 });
     await expect(page.getByText("No events in this period")).toBeVisible();
     await page.getByRole("button", { name: "Filters", exact: true }).click();
-    await expect(page.getByLabel("Filter event period")).toHaveValue("30d");
+    await expect(page.getByLabel("Filter event period")).toHaveValue("all");
     await page.getByLabel("Filter event period").selectOption("custom");
     await expect(page.getByLabel("Event report start date")).toBeVisible();
     await page.getByLabel("Filter concern level").selectOption("HIGH");
@@ -868,7 +959,7 @@ test.describe("Selection review decision flow", () => {
     await page.getByLabel("Filter concern level").selectOption("HIGH");
     await expect(page).toHaveURL(/concern=HIGH/);
     await page.getByRole("button", { name: "Reset filters" }).click();
-    await expect(page.getByLabel("Filter event period")).toHaveValue("30d");
+    await expect(page.getByLabel("Filter event period")).toHaveValue("all");
     await expect(page.getByLabel("Filter concern level")).toHaveValue("ALL");
     await expect(page.getByLabel("Population only")).not.toBeChecked();
     await page.getByRole("button", { name: "Done", exact: true }).click();

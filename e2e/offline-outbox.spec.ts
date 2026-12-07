@@ -268,6 +268,46 @@ async function loadDatabase(page: import("@playwright/test").Page) {
   await page.addScriptTag({ content: `window.offlineDb = {}; (function(exports){${script}})(window.offlineDb);` });
 }
 
+test("correcting a rejected event date preserves the original and releases later batch records in order", async ({ page, context }) => {
+  await context.route("http://offline.test/**", route => route.fulfill({ contentType: "text/html", body: "<html></html>" }));
+  await loadDatabase(page);
+  const result = await page.evaluate(async () => {
+    const db = (window as unknown as { offlineDb: {
+      putOutboxOperation: (value: object) => Promise<unknown>;
+      updateOutboxOperation: (id: string, patch: object) => Promise<void>;
+      correctRejectedEventDate: (id: string, user: number, farm: number, date: string, today: string, replacement: string) => Promise<void>;
+      listOutbox: (user: number, farm: number) => Promise<Array<{ operationId: string; status: string; payload: Record<string, unknown> }>>;
+      listArchivedCopies: (user: number, farm: number) => Promise<Array<{ operationId: string; payload: Record<string, unknown> }>>;
+      claimOutboxOperations: (user: number, farm: number, owner: string, now: number, lease: number) => Promise<Array<{ operationId: string }>>;
+      updateClaimedOutboxOperation: (id: string, owner: string, patch: null) => Promise<boolean>;
+    } }).offlineDb;
+    const base = { schemaVersion: 1, entityType: "BATCH_EVENT", userId: 1, farmId: 2, batchId: 7, occurredAt: "2026-12-07T08:00:00Z", queuedAt: "2026-12-07T08:00:00Z" };
+    const old = "11111111-1111-4111-8111-111111111111", next = "22222222-2222-4222-8222-222222222222", corrected = "33333333-3333-4333-8333-333333333333";
+    await db.putOutboxOperation({ ...base, operationId: old, payload: { operationId: old, eventDate: "2026-11-26", eventType: "BEHAVIOR_OBSERVATION", title: "Original observation" } });
+    await db.updateOutboxOperation(old, { status: "REJECTED", lastErrorMessage: "Date must be between 2026-12-07 and 2026-12-07" });
+    await db.putOutboxOperation({ ...base, operationId: next, payload: { operationId: next, eventDate: "2026-12-07" } });
+    const blocked = await db.claimOutboxOperations(1, 2, "owner", 1000, 1000);
+    const rejected = [];
+    for (const args of [[3, 2, "2026-12-07", corrected], [1, 2, "2026-11-26", corrected], [1, 2, "2026-12-08", corrected], [1, 2, "2026-12-07", next]] as const) {
+      try { await db.correctRejectedEventDate(old, args[0], args[1], args[2], "2026-12-07", args[3]); rejected.push(false); } catch { rejected.push(true); }
+    }
+    await db.correctRejectedEventDate(old, 1, 2, "2026-12-07", "2026-12-07", corrected);
+    const active = await db.listOutbox(1, 2), copies = await db.listArchivedCopies(1, 2);
+    const first = await db.claimOutboxOperations(1, 2, "owner", 2000, 1000);
+    await db.updateClaimedOutboxOperation(corrected, "owner", null);
+    const second = await db.claimOutboxOperations(1, 2, "owner", 4000, 1000);
+    return { blocked, rejected, active, copies, first, second };
+  });
+  expect(result.blocked).toEqual([]);
+  expect(result.rejected).toEqual([true, true, true, true]);
+  expect(result.active.map(item => item.operationId)).toEqual(["33333333-3333-4333-8333-333333333333", "22222222-2222-4222-8222-222222222222"]);
+  expect(result.active[0].payload).toMatchObject({ title: "Original observation", eventDate: "2026-12-07" });
+  expect(result.copies).toHaveLength(1);
+  expect(result.copies[0].payload).toMatchObject({ title: "Original observation", eventDate: "2026-11-26" });
+  expect(result.first.map(item => item.operationId)).toEqual(["33333333-3333-4333-8333-333333333333"]);
+  expect(result.second.map(item => item.operationId)).toEqual(["22222222-2222-4222-8222-222222222222"]);
+});
+
 test("retries an owned schedule rejected by the old role check without changing its intent or queue order", async ({ page, context }) => {
   await context.route("http://offline.test/**", (route) => route.fulfill({ contentType: "text/html", body: "<html></html>" }));
   await loadDatabase(page);
