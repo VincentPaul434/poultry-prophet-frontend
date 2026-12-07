@@ -247,8 +247,8 @@ test("manager can edit a stock purchase directly from stock history", async ({ p
   });
 
   await page.goto("/inputs");
-  await page.getByRole("tab", { name: /^History/ }).click();
-  await page.getByRole("button", { name: "Stock movements", exact: true }).click();
+  await page.getByRole("button", { name: "More actions for Vaccine A" }).first().click();
+  await page.getByRole("menuitem", { name: "Edit stock", exact: true }).click();
   const history = page.getByRole("region", { name: "Stock movement history" });
   await history.getByRole("button", { name: "Edit stock" }).click();
   const dialog = page.getByRole("dialog", { name: "Edit stock" });

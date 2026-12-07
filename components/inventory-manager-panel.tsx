@@ -200,6 +200,10 @@ export function InventoryManagerPanel({ onViewStockHistory }: { onViewStockHisto
           {displayText("Add stock")}
         </DropdownMenuItem>
         <DropdownMenuItem className="min-h-11" onClick={() => onViewStockHistory(item.id)}>
+          <Pencil className="size-4" aria-hidden="true" />
+          {displayText("Edit stock")}
+        </DropdownMenuItem>
+        <DropdownMenuItem className="min-h-11" onClick={() => onViewStockHistory(item.id)}>
           {displayText("View stock history")}
         </DropdownMenuItem>
       </DropdownMenuContent>
