@@ -2,10 +2,17 @@
 
 import Link from "next/link";
 import { useState } from "react";
+import { Loader2, Save } from "lucide-react";
+import { toast } from "sonner";
 import { useLocale } from "@/components/locale-provider";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { useFarmProducts, useInventoryMovementPage, useUpdateStockIn } from "@/hooks/use-operations";
 import { NativeSelect } from "@/components/ui/native-select";
-import { useFarmProducts, useInventoryMovementPage } from "@/hooks/use-operations";
+import type { InventoryMovement, UpdateStockMovementRequest } from "@/lib/types";
 import { formatDate, todayIso } from "@/lib/format";
 
 const MOVEMENT_LABELS: Record<string, string> = {
@@ -27,6 +34,51 @@ export function StockMovementHistory({ initialProductId }: { initialProductId?: 
   const { data: products } = useFarmProducts(true);
   const names = new Map(products?.map(product => [product.id, product]));
   const { data, isPending, isError, refetch } = useInventoryMovementPage({ page, size: 20, productId });
+  const updateStock = useUpdateStockIn();
+  const [editingMovement, setEditingMovement] = useState<InventoryMovement | null>(null);
+  const [quantity, setQuantity] = useState("");
+  const [unitCost, setUnitCost] = useState("");
+  const [stockDate, setStockDate] = useState("");
+  const [freeOfCharge, setFreeOfCharge] = useState(false);
+  const [supplier, setSupplier] = useState("");
+  const [notes, setNotes] = useState("");
+  const [saveError, setSaveError] = useState("");
+  const editingProduct = editingMovement ? names.get(editingMovement.farmProductId) : undefined;
+  const quantityStep = editingProduct?.allowFractionalQuantity === false ? "1" : "0.001";
+
+  function openEditStock(movement: InventoryMovement) {
+    setEditingMovement(movement);
+    setQuantity(String(Math.abs(Number(movement.quantityDelta))));
+    setUnitCost(movement.unitCostSnapshot == null ? "" : String(movement.unitCostSnapshot));
+    setStockDate(todayIso(new Date(movement.occurredAt)));
+    setFreeOfCharge(movement.costStatus === "FREE");
+    setSupplier("");
+    setNotes(movement.reason ?? "");
+    setSaveError("");
+  }
+
+  async function submitStockEdit(event: React.FormEvent) {
+    event.preventDefault();
+    if (!editingMovement) return;
+    const parsedQuantity = Number(quantity);
+    const parsedUnitCost = Number(unitCost);
+    if (!Number.isFinite(parsedQuantity) || parsedQuantity <= 0 || (!freeOfCharge && (!Number.isFinite(parsedUnitCost) || parsedUnitCost <= 0))) return;
+    setSaveError("");
+    const body: UpdateStockMovementRequest = {
+      quantity: parsedQuantity,
+      stockDate: stockDate || null,
+      purchaseUnitCost: freeOfCharge ? 0 : parsedUnitCost,
+      freeOfCharge,
+      supplier: supplier.trim() || null,
+      notes: notes.trim() || null,
+    };
+    try {
+      await updateStock.mutateAsync({ movementId: editingMovement.id, body });
+      toast.success(display("Stock entry updated."));
+      setEditingMovement(null);
+      await refetch();
+    } catch { setSaveError(display("Could not save the stock changes. Check the details and try again.")); }
+  }
 
   return (
     <section aria-label={display("Stock movement history")} className="space-y-3">
@@ -59,7 +111,10 @@ export function StockMovementHistory({ initialProductId }: { initialProductId?: 
             <div className="min-w-0 flex-1 basis-36">
               <p className="break-words font-semibold">{product?.brandName ?? `${display("Product")} #${movement.farmProductId}`}</p>
               <p className="text-muted-foreground">{display(movementName)} · {formatDate(date)}</p>
-              {movement.financialTransactionId != null && <Link href={financeUrl} className="mt-1 inline-flex min-h-9 items-center font-medium text-primary underline underline-offset-4">{display("View cash purchase")}</Link>}
+              <div className="mt-1 flex flex-wrap gap-x-3 gap-y-1">
+                {movement.financialTransactionId != null && <Link href={financeUrl} className="inline-flex min-h-9 items-center font-medium text-primary underline underline-offset-4">{display("View cash purchase")}</Link>}
+                {movement.movementType === "STOCK_IN" && <Button type="button" variant="link" className="h-9 px-0 font-medium" onClick={() => openEditStock(movement)}>{display("Edit stock")}</Button>}
+              </div>
             </div>
             <div className="min-w-0 text-right tabular-nums">
               <p className="font-medium">{delta > 0 ? "+" : ""}{delta.toLocaleString()} {product?.stockUnit}</p>
@@ -74,6 +129,26 @@ export function StockMovementHistory({ initialProductId }: { initialProductId?: 
         <span>{data.page + 1} / {data.totalPages}</span>
         <Button type="button" variant="outline" disabled={!data.hasNext} onClick={() => setPage(current => current + 1)}>{display("Next")}</Button>
       </div>}
+      <Dialog open={editingMovement != null} onOpenChange={(open) => { if (!open && !updateStock.isPending) setEditingMovement(null); }}>
+        <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-lg">
+          <DialogHeader>
+            <DialogTitle>{display("Edit stock")}</DialogTitle>
+            <DialogDescription>{editingMovement ? `${names.get(editingMovement.farmProductId)?.brandName ?? `${display("Product")} #${editingMovement.farmProductId}`} · ${display("Changes save immediately to this stock entry.")}` : display("Update the submitted quantity or price.")}</DialogDescription>
+          </DialogHeader>
+          <form id="edit-stock-form" onSubmit={(event) => void submitStockEdit(event)} className="space-y-4">
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div className="space-y-1.5"><Label htmlFor="edit-stock-quantity">{display("Quantity")}</Label><Input id="edit-stock-quantity" required type="number" min={quantityStep === "1" ? "1" : "0.001"} step={quantityStep} value={quantity} onChange={(event) => setQuantity(event.target.value)} /></div>
+              <div className="space-y-1.5"><Label htmlFor="edit-stock-date">{display("Stock date")}</Label><Input id="edit-stock-date" type="date" value={stockDate} onChange={(event) => setStockDate(event.target.value)} /></div>
+              <div className="space-y-1.5 sm:col-span-2"><Label htmlFor="edit-stock-cost">{display("Price per unit")}</Label><Input id="edit-stock-cost" required={!freeOfCharge} disabled={freeOfCharge} type="number" min="0" step="0.000001" value={unitCost} onChange={(event) => setUnitCost(event.target.value)} /></div>
+            </div>
+            <Label className="flex items-center gap-2"><Checkbox checked={freeOfCharge} onCheckedChange={setFreeOfCharge} /> {display("Free or donated stock (no cash expense)")}</Label>
+            <div className="space-y-1.5"><Label htmlFor="edit-stock-supplier">{display("Supplier")} <span className="font-normal text-muted-foreground">{display("(optional)")}</span></Label><Input id="edit-stock-supplier" value={supplier} onChange={(event) => setSupplier(event.target.value)} /></div>
+            <div className="space-y-1.5"><Label htmlFor="edit-stock-notes">{display("Notes")} <span className="font-normal text-muted-foreground">{display("(optional)")}</span></Label><Input id="edit-stock-notes" value={notes} onChange={(event) => setNotes(event.target.value)} /></div>
+            {saveError && <p role="alert" className="text-sm text-destructive">{saveError}</p>}
+          </form>
+          <DialogFooter><Button type="button" variant="outline" onClick={() => setEditingMovement(null)} disabled={updateStock.isPending}>{display("Cancel")}</Button><Button type="submit" form="edit-stock-form" disabled={updateStock.isPending}>{updateStock.isPending ? <Loader2 className="animate-spin" /> : <Save className="size-4" />} {display("Save changes")}</Button></DialogFooter>
+        </DialogContent>
+      </Dialog>
     </section>
   );
 }

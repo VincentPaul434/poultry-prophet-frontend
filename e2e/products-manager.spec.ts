@@ -208,6 +208,58 @@ test("refreshes the displayed stock after an addition without a manual reload", 
   await expect(visibleStock("15")).toBeVisible();
 });
 
+test("manager can edit product details after an accidental submission", async ({ page }) => {
+  await mockManagerBackend(page);
+  let updated: Record<string, unknown> | null = null;
+  const product = { id: 2, brandName: "Vaccine A", productType: "VACCINE", stockUnit: "vial", stockOnHand: 10, active: true, allowFractionalQuantity: false, lowStock: false };
+  await page.route("**/api/backend/inventory/products?*", route => route.fulfill({ json: [product] }));
+  await page.route("**/api/backend/inventory/products/2", async route => {
+    if (route.request().method() !== "PATCH") return route.fallback();
+    updated = route.request().postDataJSON();
+    return route.fulfill({ json: { ...product, ...updated, id: 2 } });
+  });
+
+  await page.goto("/inputs");
+  await page.getByRole("button", { name: "More actions for Vaccine A" }).first().click();
+  await page.getByRole("menuitem", { name: "Edit product" }).click();
+  const dialog = page.getByRole("dialog", { name: "Edit product" });
+  await dialog.getByLabel("Product / brand").fill("Vaccine A corrected");
+  await dialog.getByLabel("Generic name / variant").fill("Booster");
+  await dialog.getByLabel("Low-stock reminder (optional)").fill("3");
+  await dialog.getByRole("button", { name: "Save changes" }).click();
+
+  await expect(dialog).toBeHidden();
+  expect(updated).toMatchObject({ brandName: "Vaccine A corrected", productName: "Booster", reorderLevel: 3, stockUnit: "vial", allowFractionalQuantity: false });
+});
+
+test("manager can edit a stock purchase directly from stock history", async ({ page }) => {
+  await mockManagerBackend(page);
+  let corrected: Record<string, unknown> | null = null;
+  const product = { id: 2, brandName: "Vaccine A", productType: "VACCINE", stockUnit: "vial", stockOnHand: 10, active: true, allowFractionalQuantity: false, lowStock: false };
+  const movement = { id: 87, farmProductId: 2, movementType: "STOCK_IN", quantityDelta: 10, balanceAfter: 10, unitCostSnapshot: 10, inventoryValueDelta: 100, costStatus: "VALUED", occurredAt: "2026-12-01T00:00:00Z", financialTransactionId: 33, reversesMovementId: null, reason: "Original purchase" };
+  await page.route("**/api/backend/inventory/products?*", route => route.fulfill({ json: [product] }));
+  await page.route("**/api/backend/inventory/movements/page?*", route => route.fulfill({ json: { items: [movement], page: 0, size: 20, totalItems: 1, totalPages: 1, hasPrevious: false, hasNext: false } }));
+  await page.route("**/api/backend/inventory/movements/87", async route => {
+    if (route.request().method() !== "PATCH") return route.fallback();
+    const payload = route.request().postDataJSON() as Record<string, unknown>;
+    corrected = payload;
+    return route.fulfill({ json: { ...movement, quantityDelta: payload.quantity, unitCostSnapshot: payload.purchaseUnitCost, balanceAfter: 8, financialTransactionId: 33 } });
+  });
+
+  await page.goto("/inputs");
+  await page.getByRole("tab", { name: /^History/ }).click();
+  await page.getByRole("button", { name: "Stock movements", exact: true }).click();
+  const history = page.getByRole("region", { name: "Stock movement history" });
+  await history.getByRole("button", { name: "Edit stock" }).click();
+  const dialog = page.getByRole("dialog", { name: "Edit stock" });
+  await dialog.getByLabel("Quantity").fill("8");
+  await dialog.getByLabel("Price per unit").fill("12");
+  await dialog.getByRole("button", { name: "Save changes" }).click();
+
+  await expect(dialog).toBeHidden();
+  expect(corrected).toMatchObject({ quantity: 8, purchaseUnitCost: 12, freeOfCharge: false, notes: "Original purchase" });
+});
+
 test("manager sets a low-stock threshold for an existing product", async ({ page }) => {
   await mockManagerBackend(page);
   let sent: unknown;
@@ -285,6 +337,7 @@ test("a new product can continue to purchase without an opening balance", async 
   await page.goto("/inputs");
   await page.getByRole("button", { name: "Add product", exact: true }).click();
   const create = page.getByRole("dialog", { name: "Add farm product" });
+  await expect(create.getByLabel(/Starting stock/)).toHaveAttribute("step", "1");
   await create.getByLabel("Product / brand").fill("Fixture syringes");
   await create.getByLabel("Inventory unit").fill("pc");
   await create.getByLabel(/Starting stock/).fill("50");

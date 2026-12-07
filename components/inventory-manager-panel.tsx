@@ -3,11 +3,11 @@
 import { useLocale as useDisplayLocale } from "@/components/locale-provider";
 
 import { useMemo, useState } from "react";
-import { Bell, Loader2, MoreHorizontal, PackagePlus, Plus, Save } from "lucide-react";
+import { Bell, Loader2, MoreHorizontal, PackagePlus, Pencil, Plus, Save } from "lucide-react";
 import { toast } from "sonner";
 import { todayIso } from "@/lib/format";
-import { useAdjustInventory, useCreateFarmProduct, useFarmProducts, usePendingInventoryReview, useRetryPendingInventory, useSetReorderLevel, useStockInProduct } from "@/hooks/use-operations";
-import type { CreateFarmProductRequest, FarmProduct, InputProductType, InventoryAdjustmentRequest, StockInRequest } from "@/lib/types";
+import { useAdjustInventory, useCreateFarmProduct, useFarmProducts, usePendingInventoryReview, useRetryPendingInventory, useSetReorderLevel, useStockInProduct, useUpdateFarmProduct } from "@/hooks/use-operations";
+import type { CreateFarmProductRequest, FarmProduct, InputProductType, InventoryAdjustmentRequest, StockInRequest, UpdateFarmProductRequest } from "@/lib/types";
 import { ManagerIntentRecovery, useManagerIntentRecovery } from "@/components/manager-intent-recovery";
 import { StockConfirmationNotice } from "@/components/stock-confirmation-notice";
 import { Badge } from "@/components/ui/badge";
@@ -30,6 +30,8 @@ export function InventoryManagerPanel({ onViewStockHistory }: { onViewStockHisto
   const { data: products, isLoading, isError } = useFarmProducts(true);
   const createProduct = useCreateFarmProduct();
   const productRecovery = useManagerIntentRecovery<CreateFarmProductRequest>("PRODUCT_CREATE");
+  const updateProduct = useUpdateFarmProduct();
+  const productUpdateRecovery = useManagerIntentRecovery<UpdateFarmProductRequest>("PRODUCT_UPDATE");
   const stockIn = useStockInProduct();
   const stockRecovery = useManagerIntentRecovery<StockInRequest>("STOCK_IN");
   const adjust = useAdjustInventory();
@@ -40,6 +42,15 @@ export function InventoryManagerPanel({ onViewStockHistory }: { onViewStockHisto
   const [reminderError, setReminderError] = useState("");
   const [openingReorder, setOpeningReorder] = useState("");
   const [productError, setProductError] = useState("");
+  const [editingProduct, setEditingProduct] = useState<FarmProduct | null>(null);
+  const [editType, setEditType] = useState<InputProductType>("MEDICINE");
+  const [editBrand, setEditBrand] = useState("");
+  const [editName, setEditName] = useState("");
+  const [editPackageDescription, setEditPackageDescription] = useState("");
+  const [editUnit, setEditUnit] = useState("");
+  const [editAllowFractional, setEditAllowFractional] = useState(true);
+  const [editReorderLevel, setEditReorderLevel] = useState("");
+  const [editError, setEditError] = useState("");
   const { data: pendingUses } = usePendingInventoryReview();
   const retryPending = useRetryPendingInventory();
   const [showCreate, setShowCreate] = useState(false);
@@ -79,7 +90,12 @@ export function InventoryManagerPanel({ onViewStockHistory }: { onViewStockHisto
     if (!brand.trim() || !unit.trim()) return;
     const submitter = (event.nativeEvent as SubmitEvent).submitter;
     const enterPurchase = submitter?.getAttribute("value") === "purchase";
-    if (enterPurchase && Number(opening) > 0) return;
+    const openingQuantity = opening === "" ? 0 : Number(opening);
+    if (!Number.isFinite(openingQuantity) || openingQuantity < 0 || !Number.isInteger(openingQuantity)) {
+      setProductError(displayText("Starting stock must be a whole number."));
+      return;
+    }
+    if (enterPurchase && openingQuantity > 0) return;
     if (!productRecovery.ready || productRecovery.intents.length > 0) { setProductError(displayText("Review the previous request before saving another.")); return; }
     if (opening && Number(opening) > 0 && !openingCost) {
       toast.error(`Enter the opening price per ${unit.trim().toLowerCase()}.`);
@@ -87,7 +103,7 @@ export function InventoryManagerPanel({ onViewStockHistory }: { onViewStockHisto
     }
     setProductError("");
     try {
-      const savedProduct = await createProduct.mutateAsync({ productType: type, brandName: brand.trim(), productName: name.trim() || null, packageDescription: packageDescription.trim() || null, stockUnit: unit.trim().toLowerCase(), openingQuantity: opening ? Number(opening) : 0, openingUnitCost: enterPurchase || !openingCost ? null : Number(openingCost), reorderLevel: openingReorder === "" ? null : Number(openingReorder), allowFractionalQuantity: allowFractional });
+      const savedProduct = await createProduct.mutateAsync({ productType: type, brandName: brand.trim(), productName: name.trim() || null, packageDescription: packageDescription.trim() || null, stockUnit: unit.trim().toLowerCase(), openingQuantity, openingUnitCost: enterPurchase || !openingCost ? null : Number(openingCost), reorderLevel: openingReorder === "" ? null : Number(openingReorder), allowFractionalQuantity: allowFractional });
       toast.success("Product added to the farm list.");
       setBrand(""); setName(""); setPackageDescription(""); setOpening(""); setOpeningCost(""); setOpeningReorder(""); setAllowFractional(true); setShowCreate(false);
       if (enterPurchase) {
@@ -111,6 +127,32 @@ export function InventoryManagerPanel({ onViewStockHistory }: { onViewStockHisto
     } catch { setStockError(displayText("The request may have been saved. Close this window and retry the original details.")); }
   }
 
+  async function submitProductEdit(event: React.FormEvent) {
+    event.preventDefault();
+    if (!editingProduct || !editBrand.trim() || !editUnit.trim()) return;
+    if (!productUpdateRecovery.ready || productUpdateRecovery.intents.some((intent) => intent.targetId === String(editingProduct.id))) {
+      setEditError(displayText("Review the previous request before saving another."));
+      return;
+    }
+    setEditError("");
+    try {
+      await updateProduct.mutateAsync({
+        productId: editingProduct.id,
+        body: {
+          productType: editType,
+          brandName: editBrand.trim(),
+          productName: editName.trim() || null,
+          packageDescription: editPackageDescription.trim() || null,
+          stockUnit: editUnit.trim().toLowerCase(),
+          reorderLevel: editReorderLevel.trim() === "" ? null : Number(editReorderLevel),
+          allowFractionalQuantity: editAllowFractional,
+        },
+      });
+      toast.success(displayText("Product details updated."));
+      setEditingProduct(null);
+    } catch { setEditError(displayText("The request may have been saved. Close this window and retry the original details.")); }
+  }
+
   function openStockDialog(productId: number) {
     setSelectedId(productId);
     setStockQuantity("");
@@ -127,12 +169,28 @@ export function InventoryManagerPanel({ onViewStockHistory }: { onViewStockHisto
     setReminderError("");
   }
 
+  function openEditProduct(product: FarmProduct) {
+    setEditingProduct(product);
+    setEditType(product.productType);
+    setEditBrand(product.brandName);
+    setEditName(product.productName ?? "");
+    setEditPackageDescription(product.packageDescription ?? "");
+    setEditUnit(product.stockUnit);
+    setEditAllowFractional(product.allowFractionalQuantity);
+    setEditReorderLevel(product.reorderLevel == null ? "" : String(product.reorderLevel));
+    setEditError("");
+  }
+
   function renderProductActions(item: (typeof activeProducts)[number]) {
     return <DropdownMenu>
       <DropdownMenuTrigger render={<Button type="button" variant="outline" size="icon-lg" className="min-h-11 min-w-11" aria-label={`More actions for ${item.brandName}`} />}>
         <MoreHorizontal className="size-5" aria-hidden="true" />
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" sideOffset={8} className="w-52" aria-label={`Actions for ${item.brandName}`}>
+        <DropdownMenuItem className="min-h-11" onClick={() => openEditProduct(item)}>
+          <Pencil className="size-4" aria-hidden="true" />
+          {displayText("Edit product")}
+        </DropdownMenuItem>
         <DropdownMenuItem className="min-h-11" onClick={() => openReminderDialog(item.id)}>
           <Bell className="size-4" aria-hidden="true" />
           {displayText("Low-stock reminder")}
@@ -155,6 +213,7 @@ export function InventoryManagerPanel({ onViewStockHistory }: { onViewStockHisto
     </div>
     <StockConfirmationNotice products={products ?? []} />
     <ManagerIntentRecovery intents={productRecovery.intents} ready={productRecovery.ready} isError={productRecovery.isError} busy={createProduct.isPending} describe={(intent) => `${intent.payload.brandName} · ${intent.payload.openingQuantity ?? 0} ${intent.payload.stockUnit} · ${displayText("Price per unit")} ${intent.payload.openingUnitCost ?? "—"}`} retry={(intent) => createProduct.mutateAsync(intent.payload)} />
+    <ManagerIntentRecovery intents={productUpdateRecovery.intents} ready={productUpdateRecovery.ready} isError={productUpdateRecovery.isError} busy={updateProduct.isPending} describe={(intent) => `${intent.payload.brandName} · ${intent.payload.stockUnit}`} retry={(intent) => updateProduct.mutateAsync({ productId: Number(intent.targetId), body: intent.payload })} />
     <ManagerIntentRecovery intents={stockRecovery.intents} ready={stockRecovery.ready} isError={stockRecovery.isError} busy={stockIn.isPending} describe={(intent) => `${activeProducts.find((item) => item.id === Number(intent.targetId))?.brandName ?? `${displayText("Product")} ${intent.targetId}`} · ${intent.payload.quantity} · ${intent.payload.stockDate ?? ""} · ${intent.payload.freeOfCharge ? displayText("Free or donated stock") : `${displayText("Price per unit")} ${intent.payload.purchaseUnitCost ?? "—"}`}`} retry={(intent) => stockIn.mutateAsync({ productId: Number(intent.targetId), body: intent.payload })} />
     <ManagerIntentRecovery intents={adjustmentRecovery.intents} ready={adjustmentRecovery.ready} isError={adjustmentRecovery.isError} busy={adjust.isPending} describe={(intent) => `${activeProducts.find((item) => item.id === Number(intent.targetId))?.brandName ?? `${displayText("Product")} ${intent.targetId}`} · ${intent.payload.quantityDelta} · ${intent.payload.reason}`} retry={(intent) => adjust.mutateAsync({ productId: Number(intent.targetId), body: intent.payload })} />
     <Dialog open={reminderProductId != null} onOpenChange={(open) => { if (!open && !setReorder.isPending) { setReminderProductId(null); setReminderError(""); } }}>
@@ -176,6 +235,28 @@ export function InventoryManagerPanel({ onViewStockHistory }: { onViewStockHisto
         </DialogFooter>
       </DialogContent>
     </Dialog>
+    <Dialog open={editingProduct != null} onOpenChange={(open) => { if (!open && !updateProduct.isPending) { setEditingProduct(null); setEditError(""); } }}>
+      <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-2xl">
+        <DialogHeader>
+          <DialogTitle>{displayText("Edit product")}</DialogTitle>
+          <DialogDescription>{editingProduct ? `${editingProduct.brandName} · ${displayText("Changes apply to this farm product and future stock records.")}` : displayText("Update the product details.")}</DialogDescription>
+        </DialogHeader>
+        <form id="edit-product-form" onSubmit={(event) => void submitProductEdit(event)} className="space-y-4">
+          <div className="grid gap-3 sm:grid-cols-2">
+            <div className="space-y-1.5"><Label htmlFor="edit-product-brand">{displayText("Product / brand")}</Label><Input id="edit-product-brand" required value={editBrand} onChange={(event) => setEditBrand(event.target.value)} /></div>
+            <div className="space-y-1.5"><Label htmlFor="edit-product-type">{displayText("Type")}</Label><NativeSelect className="w-full" selectClassName="text-base md:text-sm" id="edit-product-type" value={editType} onChange={(event) => setEditType(event.target.value as InputProductType)}>{TYPES.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}</NativeSelect></div>
+            <div className="space-y-1.5"><Label htmlFor="edit-product-unit">{displayText("Inventory unit")}</Label><Input id="edit-product-unit" required value={editUnit} onChange={(event) => setEditUnit(event.target.value)} /></div>
+            <div className="space-y-1.5"><Label htmlFor="edit-product-precision">{displayText("Quantity precision")}</Label><NativeSelect className="w-full" selectClassName="text-base md:text-sm" id="edit-product-precision" value={editAllowFractional ? "fractional" : "whole"} onChange={(event) => setEditAllowFractional(event.target.value === "fractional")}><option value="fractional">{displayText("Allow fractional quantities")}</option><option value="whole">{displayText("Whole units only")}</option></NativeSelect></div>
+            <div className="space-y-1.5"><Label htmlFor="edit-product-reorder">{displayText("Low-stock reminder (optional)")}</Label><Input id="edit-product-reorder" type="number" min="0" step="0.001" value={editReorderLevel} onChange={(event) => setEditReorderLevel(event.target.value)} /></div>
+            <div className="space-y-1.5"><Label htmlFor="edit-product-name">{displayText("Generic name / variant")} <span className="font-normal text-muted-foreground">{displayText("(optional)")}</span></Label><Input id="edit-product-name" value={editName} onChange={(event) => setEditName(event.target.value)} /></div>
+            <div className="space-y-1.5 sm:col-span-2"><Label htmlFor="edit-product-package">{displayText("Package description")} <span className="font-normal text-muted-foreground">{displayText("(optional)")}</span></Label><Input id="edit-product-package" value={editPackageDescription} onChange={(event) => setEditPackageDescription(event.target.value)} /></div>
+          </div>
+          <p className="text-sm text-muted-foreground">{displayText("Editing product details does not change the quantity already on hand or past stock movements.")}</p>
+          {editError && <p role="alert" className="text-sm text-destructive">{editError}</p>}
+        </form>
+        <DialogFooter><Button type="button" variant="outline" onClick={() => setEditingProduct(null)} disabled={updateProduct.isPending}>{displayText("Cancel")}</Button><Button type="submit" form="edit-product-form" disabled={updateProduct.isPending || !productUpdateRecovery.ready || productUpdateRecovery.intents.some((intent) => intent.targetId === String(editingProduct?.id))}>{updateProduct.isPending ? <Loader2 className="animate-spin" /> : <Save className="size-4" />} {displayText("Save changes")}</Button></DialogFooter>
+      </DialogContent>
+    </Dialog>
     <div className="space-y-4">
       <Dialog open={showCreate} onOpenChange={setShowCreate}>
         <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-2xl">
@@ -190,7 +271,7 @@ export function InventoryManagerPanel({ onViewStockHistory }: { onViewStockHisto
               <div className="space-y-1.5"><Label htmlFor="product-unit">{displayText("Inventory unit")}</Label><Input id="product-unit" required value={unit} onChange={(event) => setUnit(event.target.value)} placeholder={displayText("sachet, pack, bottle")} /></div>
               <div className="space-y-1.5"><Label htmlFor="product-precision">{displayText("Quantity precision")}</Label><NativeSelect className="w-full" selectClassName="text-base md:text-sm" id="product-precision" value={allowFractional ? "fractional" : "whole"} onChange={(event) => setAllowFractional(event.target.value === "fractional")}><option value="fractional">{displayText("Allow fractional quantities")}</option><option value="whole">{displayText("Whole units only")}</option></NativeSelect></div>
               <div className="space-y-1.5"><Label htmlFor="product-reorder">{displayText("Low-stock reminder (optional)")}</Label><Input id="product-reorder" type="number" min="0" step="0.001" value={openingReorder} onChange={(event) => setOpeningReorder(event.target.value)} /></div>
-              <div className="space-y-1.5"><Label htmlFor="product-opening-stock">{displayText("Starting stock")}{" "}<span className="font-normal text-muted-foreground">{displayText("(optional)")}</span></Label><Input id="product-opening-stock" type="number" min="0" step={allowFractional ? "0.001" : "1"} value={opening} onChange={(event) => setOpening(event.target.value)} placeholder="0" /></div>
+              <div className="space-y-1.5"><Label htmlFor="product-opening-stock">{displayText("Starting stock")}{" "}<span className="font-normal text-muted-foreground">{displayText("(optional)")}</span></Label><Input id="product-opening-stock" type="number" inputMode="numeric" min="0" step="1" value={opening} onChange={(event) => setOpening(event.target.value)} placeholder="0" /></div>
               <div className="space-y-1.5"><Label htmlFor="product-name">{displayText("Generic name / variant")}{" "}<span className="font-normal text-muted-foreground">{displayText("(optional)")}</span></Label><Input id="product-name" value={name} onChange={(event) => setName(event.target.value)} placeholder={displayText("Vitamin booster")} /></div>
               <div className="space-y-1.5"><Label htmlFor="product-package">{displayText("Package description")}{" "}<span className="font-normal text-muted-foreground">{displayText("(optional)")}</span></Label><Input id="product-package" value={packageDescription} onChange={(event) => setPackageDescription(event.target.value)} placeholder={displayText("100 sachets per box")} /></div>
               <div className="space-y-1.5 sm:col-span-2"><Label htmlFor="product-opening-cost" className="block leading-normal">{displayText("Opening price per")}{" "}{unit.trim() || "unit"} <span className="font-normal text-muted-foreground">{displayText("(required when starting stock is added)")}</span></Label><Input id="product-opening-cost" type="number" min="0" step="0.000001" value={openingCost} onChange={(event) => setOpeningCost(event.target.value)} placeholder="₱0.00" /></div>

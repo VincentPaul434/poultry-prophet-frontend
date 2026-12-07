@@ -91,8 +91,10 @@ import type {
   RecordVaccinationRequest,
   FarmProduct,
   CreateFarmProductRequest,
+  UpdateFarmProductRequest,
   StockInRequest,
   InventoryAdjustmentRequest,
+  UpdateStockMovementRequest,
   InventoryMovement,
 } from "./types";
 
@@ -498,9 +500,11 @@ export const inventoryApi = {
   products: (includeInactive = false) => apiClient.get<FarmProduct[]>("/inventory/products", { params: { includeInactive } }).then((r) => r.data),
   demoCostImpact: (params: { batchId: number; start: string; end: string; cutoff?: string }) => apiClient.get<{ mayIncludeDemoStock: boolean }>("/inventory/demo-cost-impact", { params }).then((r) => r.data),
   createProduct: (body: CreateFarmProductRequest, operationId?: string, expectedSessionScope?: string) => apiClient.post<FarmProduct>("/inventory/products", body, { ...(operationId ? { headers: { "Idempotency-Key": operationId } } : {}), ...(expectedSessionScope ? { _expectedSessionScope: expectedSessionScope } : {}) } as SessionBoundRequestConfig).then((r) => r.data),
+  updateProduct: (productId: number, body: UpdateFarmProductRequest, operationId?: string, expectedSessionScope?: string) => apiClient.patch<FarmProduct>(`/inventory/products/${productId}`, body, { ...(operationId ? { headers: { "Idempotency-Key": operationId } } : {}), ...(expectedSessionScope ? { _expectedSessionScope: expectedSessionScope } : {}) } as SessionBoundRequestConfig).then((r) => r.data),
   setReorderLevel: (productId: number, reorderLevel: number | null) => apiClient.patch<FarmProduct>(`/inventory/products/${productId}/reorder-level`, { reorderLevel }).then((r) => r.data),
   stockIn: (productId: number, body: StockInRequest, expectedSessionScope?: string) => apiClient.post<InventoryMovement>(`/inventory/products/${productId}/stock-ins`, body, expectedSessionScope ? { _expectedSessionScope: expectedSessionScope } as SessionBoundRequestConfig : undefined).then((r) => r.data),
   adjust: (productId: number, body: InventoryAdjustmentRequest, expectedSessionScope?: string) => apiClient.post<InventoryMovement>(`/inventory/products/${productId}/adjustments`, body, expectedSessionScope ? { _expectedSessionScope: expectedSessionScope } as SessionBoundRequestConfig : undefined).then((r) => r.data),
+  updateStock: (movementId: number, body: UpdateStockMovementRequest) => apiClient.patch<InventoryMovement>(`/inventory/movements/${movementId}`, body).then((r) => r.data),
   movements: (params: { productId?: number; batchId?: number } = {}) => apiClient.get<InventoryMovement[]>("/inventory/movements", { params }).then((r) => r.data),
   movementsPage: (params: { page: number; size: number; productId?: number; batchId?: number }) => apiClient.get<PageResponse<InventoryMovement>>("/inventory/movements/page", { params }).then((r) => r.data),
   pendingReview: () => apiClient.get<FarmInputLog[]>("/inventory/pending-review").then((r) => r.data),

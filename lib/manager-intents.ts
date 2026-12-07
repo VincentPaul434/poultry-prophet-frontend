@@ -2,7 +2,7 @@
 import { newSecureUuid } from "@/lib/uuid";
 
 /** A pending online request, not an acknowledged financial or inventory record. */
-export type ManagerIntentKind = "FINANCE_CREATE" | "FINANCE_CORRECTION" | "STOCK_IN" | "PRODUCT_CREATE" | "STOCK_ADJUSTMENT";
+export type ManagerIntentKind = "FINANCE_CREATE" | "FINANCE_CORRECTION" | "STOCK_IN" | "PRODUCT_CREATE" | "PRODUCT_UPDATE" | "STOCK_ADJUSTMENT";
 export interface ManagerIntentScope { userId: number; farmId: number; kind: ManagerIntentKind; targetId: string; contextId?: string; }
 export interface ManagerIntent<T = unknown> extends ManagerIntentScope {
   key: string;

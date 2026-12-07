@@ -406,6 +406,15 @@ export interface CreateFarmProductRequest {
   reorderLevel?: number | null;
   allowFractionalQuantity?: boolean;
 }
+export interface UpdateFarmProductRequest {
+  productType: InventoryProductType;
+  brandName: string;
+  productName?: string | null;
+  packageDescription?: string | null;
+  stockUnit: string;
+  reorderLevel?: number | null;
+  allowFractionalQuantity: boolean;
+}
 export interface StockInRequest {
   quantity: number;
   stockDate?: string | null;
@@ -419,6 +428,14 @@ export interface StockInRequest {
   operationId?: string;
   /** @deprecated Compatibility for older deployed clients. */
   totalCost?: number | null;
+}
+export interface UpdateStockMovementRequest {
+  quantity: number;
+  stockDate?: string | null;
+  purchaseUnitCost?: number | null;
+  freeOfCharge?: boolean;
+  supplier?: string | null;
+  notes?: string | null;
 }
 export interface InventoryAdjustmentRequest {
   quantityDelta: number;
