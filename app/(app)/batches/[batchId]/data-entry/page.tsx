@@ -147,6 +147,7 @@ function EventHistoryPageContent({
 
   const batchStage = stageLabel(batch?.stageName);
   const batchDay = batch ? farmBatchAgeDays(batch.hatchDate ?? batch.startDate) : null;
+  const recordDateMin = batch?.hatchDate ?? batch?.startDate;
 
   return (
     <div className={isManager ? "mx-auto flex w-full max-w-[90rem] flex-col space-y-6" : "mx-auto max-w-3xl space-y-6 pb-[calc(6.5rem+env(safe-area-inset-bottom))]"}>
@@ -190,7 +191,7 @@ function EventHistoryPageContent({
       {((!isManager && !isHistoryView) || (isManager && managerRecording)) && batch != null && batch.status !== "ARCHIVED" && (
         <section id="record-event" data-testid="record-event-section" className="scroll-mt-6 space-y-3">
           <h2 className="text-xs font-bold uppercase tracking-[0.16em] text-muted-foreground">{t("record.recordEvent")}</h2>
-          <BatchLogSection batchId={batchId} population={population} batchName={batch?.name} stageName={batch?.stageName} />
+          <BatchLogSection batchId={batchId} population={population} minDate={recordDateMin} batchName={batch?.name} stageName={batch?.stageName} />
         </section>
       )}
 

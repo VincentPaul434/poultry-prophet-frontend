@@ -186,15 +186,21 @@ function InlineError({ message }: { message: string }) {
   return <p role="alert" className="rounded-xl border border-destructive/30 bg-destructive/5 px-4 py-3 text-sm font-medium text-destructive">{message}</p>;
 }
 
+function isBeforeDate(value: string | null | undefined, minDate: string | null | undefined) {
+  return Boolean(value && minDate && value < minDate);
+}
+
 function EventDateControl({
   id,
   date,
+  minDate,
   onChange,
   showOverride,
   onShowOverrideChange,
 }: {
   id: string;
   date: string;
+  minDate?: string;
   onChange: (value: string) => void;
   showOverride: boolean;
   onShowOverrideChange: (open: boolean) => void;
@@ -219,7 +225,7 @@ function EventDateControl({
       {showOverride && (
         <div>
           <Label htmlFor={id} className="sr-only">{displayText("Different date")}</Label>
-          <Input id={id} type="date" required max={today} value={date} onChange={(event) => onChange(event.target.value)} className="h-11 rounded-lg" />
+          <Input id={id} type="date" required min={minDate || undefined} max={today} value={date} onChange={(event) => onChange(event.target.value)} className="h-11 rounded-lg" />
         </div>
       )}
     </div>
@@ -271,7 +277,7 @@ type SexChoice = "MALE" | "FEMALE" | "UNCLASSIFIED" | "MIXED" | "";
 type DeathObservation = "SIGNS" | "NO_SIGNS" | "UNKNOWN" | "";
 type CountChangeGroup = "DEATH" | "SALE" | "MISSING" | "OTHER" | "";
 
-function MortalityForm({ batchId, population, onDone }: { batchId: string; population: number; onDone: () => void }) {
+function MortalityForm({ batchId, population, minDate, onDone }: { batchId: string; population: number; minDate?: string; onDone: () => void }) {
   const { display: displayText } = useDisplayLocale();
   const id = useId();
   const createEvent = useCreateEvent(batchId);
@@ -324,7 +330,7 @@ function MortalityForm({ batchId, population, onDone }: { batchId: string; popul
   async function submit(e: React.FormEvent) {
     e.preventDefault();
     setFormError("");
-    if (!date || isFutureDate(date)) { setFormError("Choose a valid date."); return; }
+    if (!date || isFutureDate(date) || isBeforeDate(date, minDate)) { setFormError("Choose a valid date."); return; }
     if (!lossType) { setFormError("Choose a population-change category."); return; }
     if (lossType === "SALE" && (!saleAmount || !Number.isFinite(Number(saleAmount)) || Number(saleAmount) <= 0)) {
       setFormError("Enter the total amount received for this sale."); return;
@@ -414,7 +420,7 @@ function MortalityForm({ batchId, population, onDone }: { batchId: string; popul
     <form onSubmit={submit} className="space-y-3">
       <NoAnimalsAlert population={population} allowPopulationRestore={canLogWithNoPopulation} />
       <div className="grid gap-2.5 sm:grid-cols-2">
-        <EventDateControl id={`${id}-date`} date={date} onChange={setDate} showOverride={showDateOverride} onShowOverrideChange={(open) => { setShowDateOverride(open); if (!open) setDate(todayIso()); }} />
+        <EventDateControl id={`${id}-date`} date={date} minDate={minDate} onChange={setDate} showOverride={showDateOverride} onShowOverrideChange={(open) => { setShowDateOverride(open); if (!open) setDate(todayIso()); }} />
         <div className="space-y-1.5"><Label htmlFor={`${id}-count`} className="text-sm font-semibold">{isCountCorrection ? displayText("Signed adjustment") : displayText("How many?")}</Label><Input id={`${id}-count`} type="number" min={isCountCorrection ? undefined : 1} max={!isCountCorrection && !addsPopulation ? population : undefined} step={1} required value={count} onChange={(e) => setCount(e.target.value)} placeholder={isCountCorrection ? "+2 or -1" : undefined} className="h-11 rounded-lg text-center text-base font-bold" /></div>
       </div>
       <div className="space-y-1.5">
@@ -524,7 +530,7 @@ function MortalityForm({ batchId, population, onDone }: { batchId: string; popul
 
 // ─── Form: Health concern ─────────────────────────────────────────────────────
 
-function HealthForm({ batchId, population, onDone }: { batchId: string; population: number; onDone: () => void }) {
+function HealthForm({ batchId, population, minDate, onDone }: { batchId: string; population: number; minDate?: string; onDone: () => void }) {
   const { display: displayText } = useDisplayLocale();
   const id = useId();
   const createEvent = useCreateEvent(batchId);
@@ -538,7 +544,7 @@ function HealthForm({ batchId, population, onDone }: { batchId: string; populati
   const toggle = (value: string) => setSymptoms((current) => current.includes(value) ? current.filter((item) => item !== value) : [...current, value]);
   async function submit(e: React.FormEvent) {
     e.preventDefault(); setFormError("");
-    if (!date || isFutureDate(date)) { setFormError("Choose a valid date."); return; }
+    if (!date || isFutureDate(date) || isBeforeDate(date, minDate)) { setFormError("Choose a valid date."); return; }
     const n = Number(count);
     if (n < 1 || n > population) { setFormError(`Enter 1–${population} affected bird${population === 1 ? "" : "s"}.`); return; }
     if (!severity || symptoms.length === 0) { setFormError("Choose the concern level and at least one symptom."); return; }
@@ -550,7 +556,7 @@ function HealthForm({ batchId, population, onDone }: { batchId: string; populati
   return (
     <form onSubmit={submit} className="space-y-3">
       <NoAnimalsAlert population={population} />
-      <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2"><EventDateControl id={`${id}-date`} date={date} onChange={setDate} showOverride={showDateOverride} onShowOverrideChange={(open) => { setShowDateOverride(open); if (!open) setDate(todayIso()); }} /><div className="space-y-1.5"><Label htmlFor={`${id}-count`} className="text-sm font-semibold">{displayText("Affected birds")}</Label><Input id={`${id}-count`} type="number" min={1} max={population} required value={count} onChange={(e) => setCount(e.target.value)} className="h-11 rounded-lg text-center font-bold" /></div></div>
+      <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2"><EventDateControl id={`${id}-date`} date={date} minDate={minDate} onChange={setDate} showOverride={showDateOverride} onShowOverrideChange={(open) => { setShowDateOverride(open); if (!open) setDate(todayIso()); }} /><div className="space-y-1.5"><Label htmlFor={`${id}-count`} className="text-sm font-semibold">{displayText("Affected birds")}</Label><Input id={`${id}-count`} type="number" min={1} max={population} required value={count} onChange={(e) => setCount(e.target.value)} className="h-11 rounded-lg text-center font-bold" /></div></div>
       <div className="space-y-1.5"><span id={`${id}-concern`} className="flex items-center gap-2 text-sm leading-none font-semibold select-none">{displayText("Concern level")}</span><ToggleGroup aria-labelledby={`${id}-concern`} variant="outline" value={severity ? [severity] : []} onValueChange={(values) => { if (values[0]) setSeverity(values[0]); }} className="grid w-full grid-cols-3 gap-2">{[{ v: "MINOR", label: "Mild" }, { v: "MODERATE", label: "Serious" }, { v: "MAJOR", label: "Urgent" }].map((item) => <ToggleGroupItem key={item.v} value={item.v} className="min-h-11">{item.label}</ToggleGroupItem>)}</ToggleGroup></div>
       <div className="space-y-1.5"><span id={`${id}-signs`} className="flex items-center gap-2 text-sm leading-none font-semibold select-none">{displayText("Signs noticed")}</span><div role="group" aria-labelledby={`${id}-signs`} className="grid grid-cols-2 gap-2 sm:grid-cols-3">{HEALTH_SYMPTOMS.map((item) => <TagPill key={item} label={displayText(item)} selected={symptoms.includes(item)} onToggle={() => toggle(item)} />)}</div></div>
       <div className="space-y-1.5"><Label htmlFor={`${id}-notes`} className="text-sm font-semibold">{displayText("Notes")}{" "}<span className="font-normal text-muted-foreground">{displayText("(optional)")}</span></Label><Textarea id={`${id}-notes`} rows={2} value={details} onChange={(e) => setDetails(e.target.value)} placeholder={displayText("What did you observe?")} className="resize-none rounded-lg" /></div>
@@ -561,7 +567,7 @@ function HealthForm({ batchId, population, onDone }: { batchId: string; populati
 
 // ─── Form: Treatment ──────────────────────────────────────────────────────────
 
-function TreatmentForm({ batchId, population, onDone }: { batchId: string; population: number; onDone: () => void }) {
+function TreatmentForm({ batchId, population, minDate, onDone }: { batchId: string; population: number; minDate?: string; onDone: () => void }) {
   const { display: displayText } = useDisplayLocale();
   const id = useId();
   const createInput = useCreateFarmInput();
@@ -585,7 +591,7 @@ function TreatmentForm({ batchId, population, onDone }: { batchId: string; popul
   const [showDateOverride, setShowDateOverride] = useState(false);
   async function submit(e: React.FormEvent) {
     e.preventDefault(); setFormError("");
-    if (!date || isFutureDate(date)) { setFormError("Choose a valid date."); return; }
+    if (!date || isFutureDate(date) || isBeforeDate(date, minDate)) { setFormError("Choose a valid date."); return; }
     if (!farmProductId || !productName.trim()) { setFormError("Choose a product from farm stock."); return; }
     if (farmProductId && (!quantity || !Number.isFinite(Number(quantity)) || Number(quantity) <= 0)) { setFormError("Enter the units used so stock and batch cost can be updated."); return; }
     if (!farmProductId && quantity && (!Number.isFinite(Number(quantity)) || Number(quantity) <= 0)) { setFormError("Enter a quantity greater than zero, or leave it blank if it was not measured."); return; }
@@ -627,7 +633,7 @@ function TreatmentForm({ batchId, population, onDone }: { batchId: string; popul
       <StockConfirmationNotice products={[selectedProduct]} />
       <div className="space-y-1.5"><Label htmlFor={`${id}-quantity`} className="text-sm font-semibold">{displayText("Units used")} <span className="font-normal text-destructive">{displayText("required")}</span></Label><Input id={`${id}-quantity`} required type="number" min={selectedProduct?.allowFractionalQuantity === false ? "1" : "0.001"} step={selectedProduct?.allowFractionalQuantity === false ? "1" : "0.001"} value={quantity} onChange={(event) => setQuantity(event.target.value)} placeholder={selectedProduct?.stockUnit ?? ""} className="h-11 rounded-lg" />{selectedProduct && <p className="text-sm text-muted-foreground">{displayText(selectedProduct.stockIsCached || selectedProduct.hasPendingInventoryUse ? "Last confirmed:" : "Available:")} {selectedProduct.stockOnHand} {selectedProduct.stockUnit}{estimatedCost != null ? ` · Estimated batch cost ₱${estimatedCost.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : ""}</p>}</div>
       {purposeRequired && <div className="space-y-1.5"><span id={`${id}-purpose`} className="flex items-center gap-2 text-sm leading-none font-semibold select-none">{displayText("Purpose")}</span><div role="group" aria-labelledby={`${id}-purpose`} className="grid grid-cols-2 gap-2 sm:grid-cols-3">{MEDICINE_PURPOSES.map((item) => <Button variant="ghost" key={item} type="button" disabled={Boolean(selectedPlanId) && item !== "Vaccination"} aria-pressed={purpose === item} onClick={() => setPurpose(item)} className={cn("min-h-11 rounded-lg border px-2 py-2 text-left text-sm font-medium focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-ring/60", purpose === item ? "border-success bg-success-muted text-success" : "border-border hover:bg-muted")}>{purpose === item ? "✓ " : ""}{displayText(item)}</Button>)}</div></div>}
-      <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2"><EventDateControl id={`${id}-date`} date={date} onChange={setDate} showOverride={showDateOverride} onShowOverrideChange={(open) => { setShowDateOverride(open); if (!open) setDate(todayIso()); }} /><div className="space-y-1.5"><span id={`${id}-applied-to`} className="flex items-center gap-2 text-sm leading-none font-semibold select-none">{displayText("Applied to")}</span><div role="group" aria-labelledby={`${id}-applied-to`} className="flex h-11 gap-1.5"><Button variant="ghost" type="button" aria-pressed={allBirds} onClick={() => setAllBirds(true)} className={cn("min-w-0 flex-1 rounded-lg border px-2 text-xs font-semibold focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-ring/60", allBirds ? "border-success bg-success-muted text-success" : "border-border")}>{displayText("All")}{" "}{population}</Button><Button variant="ghost" type="button" aria-pressed={!allBirds} onClick={() => setAllBirds(false)} className={cn("min-w-0 flex-1 rounded-lg border px-2 text-xs font-semibold focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-ring/60", !allBirds ? "border-success bg-success-muted text-success" : "border-border")}>{displayText("Some")}</Button></div></div></div>
+      <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2"><EventDateControl id={`${id}-date`} date={date} minDate={minDate} onChange={setDate} showOverride={showDateOverride} onShowOverrideChange={(open) => { setShowDateOverride(open); if (!open) setDate(todayIso()); }} /><div className="space-y-1.5"><span id={`${id}-applied-to`} className="flex items-center gap-2 text-sm leading-none font-semibold select-none">{displayText("Applied to")}</span><div role="group" aria-labelledby={`${id}-applied-to`} className="flex h-11 gap-1.5"><Button variant="ghost" type="button" aria-pressed={allBirds} onClick={() => setAllBirds(true)} className={cn("min-w-0 flex-1 rounded-lg border px-2 text-xs font-semibold focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-ring/60", allBirds ? "border-success bg-success-muted text-success" : "border-border")}>{displayText("All")}{" "}{population}</Button><Button variant="ghost" type="button" aria-pressed={!allBirds} onClick={() => setAllBirds(false)} className={cn("min-w-0 flex-1 rounded-lg border px-2 text-xs font-semibold focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-ring/60", !allBirds ? "border-success bg-success-muted text-success" : "border-border")}>{displayText("Some")}</Button></div></div></div>
       {!allBirds && <Input aria-label={displayText("Number of birds treated")} type="number" min={1} max={population} value={count} onChange={(e) => setCount(e.target.value)} className="h-11 rounded-lg" placeholder={`1 – ${population}`} />}
       <details open={showDetails} onToggle={(e) => setShowDetails(e.currentTarget.open)} className="rounded-lg border px-3"><summary className="flex min-h-10 cursor-pointer items-center text-sm font-semibold focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-ring/60">{displayText("More details")}{" "}<span className="ml-1 font-normal text-muted-foreground">{displayText("(optional)")}</span></summary><div className="space-y-2 pb-3"><Input aria-label={displayText("Dose guidance or application note")} value={dose} onChange={(e) => setDose(e.target.value)} placeholder={displayText("Dose guidance or application note")} className="h-10 rounded-lg" /><Textarea aria-label={displayText("Product notes")} rows={2} value={details} onChange={(e) => setDetails(e.target.value)} placeholder={displayText("Notes")} className="resize-none rounded-lg" /></div></details>
       <InlineError message={formError} /><Button type="submit" className="h-11 w-full rounded-lg text-base font-bold" disabled={createInput.isPending || recordVaccination.isPending || population <= 0}>{createInput.isPending ? <Loader2 className="size-5 animate-spin" /> : "Save product record"}</Button>
@@ -637,7 +643,7 @@ function TreatmentForm({ batchId, population, onDone }: { batchId: string; popul
 
 // ─── Form: Behavior ───────────────────────────────────────────────────────────
 
-function BehaviorForm({ batchId, population, onDone }: { batchId: string; population: number; onDone: () => void }) {
+function BehaviorForm({ batchId, population, minDate, onDone }: { batchId: string; population: number; minDate?: string; onDone: () => void }) {
   const { display: displayText } = useDisplayLocale();
   const id = useId();
   const createEvent = useCreateEvent(batchId);
@@ -650,7 +656,7 @@ function BehaviorForm({ batchId, population, onDone }: { batchId: string; popula
   const toggle = (value: string) => setSigns((current) => current.includes(value) ? current.filter((item) => item !== value) : [...current, value]);
   async function submit(e: React.FormEvent) {
     e.preventDefault(); setFormError("");
-    if (!date || isFutureDate(date)) { setFormError("Choose a valid date."); return; }
+    if (!date || isFutureDate(date) || isBeforeDate(date, minDate)) { setFormError("Choose a valid date."); return; }
     if (signs.length === 0 || !concern) { setFormError("Choose the signs and attention level."); return; }
     try { await createEvent.mutateAsync({ eventDate: date, eventType: "BEHAVIOR_OBSERVATION", title: signs[0], severityLabel: concern, affectedCount: 0, details: details || null, tags: signs.join(",") }); toast.success("Behavior observation saved"); onDone(); }
     catch (err) { setFormError(err instanceof ApiError ? err.message : "Failed to save. Check the connection and try again."); }
@@ -660,7 +666,7 @@ function BehaviorForm({ batchId, population, onDone }: { batchId: string; popula
       <NoAnimalsAlert population={population} />
       <div className="space-y-1.5"><span id={`${id}-signs`} className="flex items-center gap-2 text-sm leading-none font-semibold select-none">{displayText("Signs noticed")}</span><div role="group" aria-labelledby={`${id}-signs`} className="grid grid-cols-2 gap-2 sm:grid-cols-3">{BEHAVIOR_SIGNS.map((item) => <TagPill key={item} label={displayText(item)} selected={signs.includes(item)} onToggle={() => toggle(item)} />)}</div></div>
       <div className="space-y-1.5"><span id={`${id}-attention`} className="flex items-center gap-2 text-sm leading-none font-semibold select-none">{displayText("Attention level")}</span><div role="group" aria-labelledby={`${id}-attention`} className="grid grid-cols-3 gap-2">{[{ v: "LOW", label: "Watch" }, { v: "MEDIUM", label: "Check" }, { v: "HIGH", label: "Now" }].map((item) => <Button variant="ghost" key={item.v} type="button" aria-pressed={concern === item.v} onClick={() => setConcern(item.v)} className={cn("min-h-11 rounded-lg border px-2 py-2 text-sm font-semibold focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-ring/60", concern === item.v ? "border-warning bg-warning-muted text-warning-ink" : "border-border hover:bg-muted")}>{item.label}</Button>)}</div></div>
-      <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2"><EventDateControl id={`${id}-date`} date={date} onChange={setDate} showOverride={showDateOverride} onShowOverrideChange={(open) => { setShowDateOverride(open); if (!open) setDate(todayIso()); }} /><div className="space-y-1.5"><Label htmlFor={`${id}-notes`} className="text-sm font-semibold">{displayText("Notes")}{" "}<span className="font-normal text-muted-foreground">{displayText("(optional)")}</span></Label><Input id={`${id}-notes`} value={details} onChange={(e) => setDetails(e.target.value)} placeholder={displayText("What did you see?")} className="h-11 rounded-lg" /></div></div>
+      <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2"><EventDateControl id={`${id}-date`} date={date} minDate={minDate} onChange={setDate} showOverride={showDateOverride} onShowOverrideChange={(open) => { setShowDateOverride(open); if (!open) setDate(todayIso()); }} /><div className="space-y-1.5"><Label htmlFor={`${id}-notes`} className="text-sm font-semibold">{displayText("Notes")}{" "}<span className="font-normal text-muted-foreground">{displayText("(optional)")}</span></Label><Input id={`${id}-notes`} value={details} onChange={(e) => setDetails(e.target.value)} placeholder={displayText("What did you see?")} className="h-11 rounded-lg" /></div></div>
       <InlineError message={formError} /><Button type="submit" className="h-11 w-full rounded-lg text-base font-bold" disabled={createEvent.isPending || population <= 0}>{createEvent.isPending ? <Loader2 className="size-5 animate-spin" /> : "Save behavior note"}</Button>
     </form>
   );
@@ -668,7 +674,7 @@ function BehaviorForm({ batchId, population, onDone }: { batchId: string; popula
 
 // ─── Form: Daily vitals ───────────────────────────────────────────────────────
 
-function VitalsForm({ batchId, population, onDone }: { batchId: string; population: number; onDone: () => void }) {
+function VitalsForm({ batchId, population, minDate, onDone }: { batchId: string; population: number; minDate?: string; onDone: () => void }) {
   const { display: displayText } = useDisplayLocale();
   const id = useId();
   const createRecord = useCreateRecord(batchId);
@@ -678,7 +684,7 @@ function VitalsForm({ batchId, population, onDone }: { batchId: string; populati
   const set = <K extends keyof typeof form>(key: K, value: string) => setForm((current) => ({ ...current, [key]: value }));
   async function submit(e: React.FormEvent) {
     e.preventDefault(); setFormError("");
-    if (!form.recordDate || isFutureDate(form.recordDate)) { setFormError("Choose a valid date."); return; }
+    if (!form.recordDate || isFutureDate(form.recordDate) || isBeforeDate(form.recordDate, minDate)) { setFormError("Choose a valid date."); return; }
     if (form.temperatureC === "" && form.feedIntakeG === "" && form.waterIntakeMl === "" && !form.behaviorNotes.trim()) { setFormError("Enter at least one measurement or note."); return; }
     try {
       const saved = await createRecord.mutateAsync({ recordDate: form.recordDate, temperatureC: form.temperatureC === "" ? null : Number(form.temperatureC), feedIntakeG: form.feedIntakeG === "" ? null : Number(form.feedIntakeG), waterIntakeMl: form.waterIntakeMl === "" ? null : Number(form.waterIntakeMl), behaviorNotes: form.behaviorNotes || null, temperatureQuality: form.temperatureC === "" ? "UNAVAILABLE" : "MEASURED", feedQuality: form.feedIntakeG === "" ? "UNAVAILABLE" : form.feedQuality as "MEASURED" | "ESTIMATED" | "UNAVAILABLE", waterQuality: form.waterIntakeMl === "" ? "UNAVAILABLE" : form.waterQuality as "MEASURED" | "ESTIMATED" | "UNAVAILABLE" });
@@ -689,7 +695,7 @@ function VitalsForm({ batchId, population, onDone }: { batchId: string; populati
     <form onSubmit={submit} className="space-y-3">
       <NoAnimalsAlert population={population} />
       <p className="rounded-lg border border-success-border bg-success-muted px-3 py-2 text-xs text-success">{displayText("Optional lang: record only what the farm actually measures. Hindi kailangan araw-araw.")}</p>
-      <EventDateControl id={`${id}-date`} date={form.recordDate} onChange={(value) => set("recordDate", value)} showOverride={showDateOverride} onShowOverrideChange={(open) => { setShowDateOverride(open); if (!open) set("recordDate", todayIso()); }} />
+      <EventDateControl id={`${id}-date`} date={form.recordDate} minDate={minDate} onChange={(value) => set("recordDate", value)} showOverride={showDateOverride} onShowOverrideChange={(open) => { setShowDateOverride(open); if (!open) set("recordDate", todayIso()); }} />
       <div className="grid grid-cols-2 gap-2.5"><div className="space-y-1.5"><Label htmlFor={`${id}-temperature`} className="text-sm font-semibold">{displayText("Temperature °C")}{" "}<span className="font-normal text-muted-foreground">{displayText("(if measured)")}</span></Label><Input id={`${id}-temperature`} type="number" step="0.1" min={0} max={60} value={form.temperatureC} onChange={(e) => set("temperatureC", e.target.value)} className="h-11 rounded-lg" placeholder={displayText("Not measured")} /></div><div className="space-y-1.5"><Label htmlFor={`${id}-feed`} className="text-sm font-semibold">{displayText("Feed grams")}{" "}<span className="font-normal text-muted-foreground">{displayText("(if measured)")}</span></Label><Input id={`${id}-feed`} type="number" step="0.1" min={0} value={form.feedIntakeG} onChange={(e) => set("feedIntakeG", e.target.value)} className="h-11 rounded-lg" placeholder={displayText("Not measured")} /></div><div className="space-y-1.5"><Label htmlFor={`${id}-water`} className="text-sm font-semibold">{displayText("Water ml")}{" "}<span className="font-normal text-muted-foreground">{displayText("(if measured)")}</span></Label><Input id={`${id}-water`} type="number" step="0.1" min={0} value={form.waterIntakeMl} onChange={(e) => set("waterIntakeMl", e.target.value)} className="h-11 rounded-lg" placeholder={displayText("Not measured")} /></div><div className="space-y-1.5"><Label htmlFor={`${id}-note`} className="text-sm font-semibold">{displayText("Note")}{" "}<span className="font-normal text-muted-foreground">{displayText("(optional)")}</span></Label><Input id={`${id}-note`} value={form.behaviorNotes} onChange={(e) => set("behaviorNotes", e.target.value)} placeholder={displayText("e.g. cold / normal")} className="h-11 rounded-lg" /></div></div>
       <InlineError message={formError} /><Button type="submit" className="h-11 w-full rounded-lg text-base font-bold" disabled={createRecord.isPending || population <= 0}>{createRecord.isPending ? <Loader2 className="size-5 animate-spin" /> : "Save measurement"}</Button>
     </form>
@@ -803,11 +809,13 @@ function formatSexDelta(event: BatchEvent) {
 export function BatchLogSection({
   batchId,
   population,
+  minDate,
   batchName,
   stageName,
 }: {
   batchId: string;
   population: number;
+  minDate?: string;
   batchName?: string;
   stageName?: string;
 }) {
@@ -870,11 +878,11 @@ export function BatchLogSection({
             </DialogHeader>
           )}
           <div className="px-4 py-4 sm:px-5">
-          {activeDialog === "MORTALITY" && <MortalityForm batchId={batchId} population={population} onDone={close} />}
-          {activeDialog === "HEALTH_CONCERN" && <HealthForm batchId={batchId} population={population} onDone={close} />}
-          {activeDialog === "VACCINE_MEDICINE" && <TreatmentForm batchId={batchId} population={population} onDone={close} />}
-          {activeDialog === "BEHAVIOR_OBSERVATION" && <BehaviorForm batchId={batchId} population={population} onDone={close} />}
-          {activeDialog === "DAILY_VITALS" && <VitalsForm batchId={batchId} population={population} onDone={close} />}
+          {activeDialog === "MORTALITY" && <MortalityForm batchId={batchId} population={population} minDate={minDate} onDone={close} />}
+          {activeDialog === "HEALTH_CONCERN" && <HealthForm batchId={batchId} population={population} minDate={minDate} onDone={close} />}
+          {activeDialog === "VACCINE_MEDICINE" && <TreatmentForm batchId={batchId} population={population} minDate={minDate} onDone={close} />}
+          {activeDialog === "BEHAVIOR_OBSERVATION" && <BehaviorForm batchId={batchId} population={population} minDate={minDate} onDone={close} />}
+          {activeDialog === "DAILY_VITALS" && <VitalsForm batchId={batchId} population={population} minDate={minDate} onDone={close} />}
           </div>
         </DialogContent>
       </Dialog>

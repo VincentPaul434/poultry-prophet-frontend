@@ -526,6 +526,7 @@ test.describe("Record batch picker", () => {
     await dialog.getByRole("button", { name: "Ibang date" }).focus();
     await page.keyboard.press("Enter");
     await expect(dialog.getByLabel("Different date")).toBeVisible();
+    await expect(dialog.getByLabel("Different date")).toHaveAttribute("min", "2026-10-01");
     await dialog.getByRole("button", { name: "Sale", exact: true }).focus();
     await page.keyboard.press("Space");
     await expect(dialog.getByRole("group", { name: "What happened?" }).getByRole("button", { name: /Sale/ })).toHaveAttribute("aria-pressed", "true");

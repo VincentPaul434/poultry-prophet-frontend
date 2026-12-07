@@ -1,7 +1,7 @@
 "use client";
 
-import { useState, type KeyboardEvent } from "react";
-import { CheckCircle2, ChevronRight } from "lucide-react";
+import { useRef, useState, type KeyboardEvent } from "react";
+import { CheckCircle2, ChevronRight, Loader2 } from "lucide-react";
 import type { HandlerTask } from "@/lib/types";
 import { TaskDeliveryStatus } from "@/components/record-delivery-status";
 import { Badge } from "@/components/ui/badge";
@@ -79,13 +79,32 @@ export function HandlerTaskDetailDialog({
   batchName: string;
   pending: boolean;
   onOpenChange: (open: boolean) => void;
-  onDone: (task: HandlerTask, note?: string | null) => void;
+  onDone: (task: HandlerTask, note?: string | null) => Promise<void> | void;
 }) {
   const { display, t } = useLocale();
   const [note, setNote] = useState("");
+  const [submitting, setSubmitting] = useState(false);
+  const submittingRef = useRef(false);
+
   if (!task) return null;
+
+  const currentTask = task;
   const completed = task.status === "COMPLETED";
+  const donePending = pending || submitting || Boolean(task.pendingSync);
   const deadline = formatTaskDeadline(task, t("tasks.overdue"), t("tasks.today"), t("tasks.noDue"));
+
+  async function handleDone() {
+    if (submittingRef.current || donePending) return;
+
+    submittingRef.current = true;
+    setSubmitting(true);
+    try {
+      await onDone(currentTask, note.trim() || null);
+    } finally {
+      submittingRef.current = false;
+      setSubmitting(false);
+    }
+  }
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -114,7 +133,7 @@ export function HandlerTaskDetailDialog({
         <DialogFooter>
           <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>{t(completed ? "common.close" : "common.cancel")}</Button>
           {!completed && task.sourceType === "VACCINATION_PLAN" && <VaccinationTaskAction task={task} />}
-          {!completed && task.sourceType !== "VACCINATION_PLAN" && <Button type="button" className="min-h-11" disabled={pending || task.pendingSync} onClick={() => onDone(task, note.trim() || null)}><CheckCircle2 className="size-4" />{t("tasks.markDone")}</Button>}
+          {!completed && task.sourceType !== "VACCINATION_PLAN" && <Button type="button" className="min-h-11" disabled={donePending} aria-busy={donePending} onClick={() => { void handleDone(); }}>{donePending ? <Loader2 className="size-4 animate-spin" aria-hidden="true" /> : <CheckCircle2 className="size-4" aria-hidden="true" />}{t("tasks.markDone")}</Button>}
         </DialogFooter>
       </DialogContent>
     </Dialog>
