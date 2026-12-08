@@ -213,6 +213,7 @@ test("manager can edit product details after an accidental submission", async ({
   let updated: Record<string, unknown> | null = null;
   const product = { id: 2, brandName: "Vaccine A", productType: "VACCINE", stockUnit: "vial", stockOnHand: 10, active: true, allowFractionalQuantity: false, lowStock: false };
   await page.route("**/api/backend/inventory/products?*", route => route.fulfill({ json: [product] }));
+  await page.route("**/api/backend/inventory/movements/page?*", route => route.fulfill({ json: { items: [], page: 0, size: 20, totalItems: 0, totalPages: 0, hasPrevious: false, hasNext: false } }));
   await page.route("**/api/backend/inventory/products/2", async route => {
     if (route.request().method() !== "PATCH") return route.fallback();
     updated = route.request().postDataJSON();
@@ -232,34 +233,27 @@ test("manager can edit product details after an accidental submission", async ({
   expect(updated).toMatchObject({ brandName: "Vaccine A corrected", productName: "Booster", reorderLevel: 3, stockUnit: "vial", allowFractionalQuantity: false });
 });
 
-test("manager can edit a stock purchase in a modal from inventory", async ({ page }) => {
+test("manager can edit the stock count directly from inventory", async ({ page }) => {
   await mockManagerBackend(page);
   let corrected: Record<string, unknown> | null = null;
   const product = { id: 2, brandName: "Vaccine A", productType: "VACCINE", stockUnit: "vial", stockOnHand: 10, active: true, allowFractionalQuantity: false, lowStock: false };
-  const movement = { id: 87, farmProductId: 2, movementType: "STOCK_IN", quantityDelta: 10, balanceAfter: 10, unitCostSnapshot: 10, inventoryValueDelta: 100, costStatus: "VALUED", occurredAt: "2026-12-01T00:00:00Z", financialTransactionId: 33, reversesMovementId: null, reason: "Original purchase" };
   await page.route("**/api/backend/inventory/products?*", route => route.fulfill({ json: [product] }));
-  await page.route("**/api/backend/inventory/movements/page?*", route => route.fulfill({ json: { items: [movement], page: 0, size: 20, totalItems: 1, totalPages: 1, hasPrevious: false, hasNext: false } }));
-  await page.route("**/api/backend/inventory/movements/87", async route => {
-    if (route.request().method() !== "PATCH") return route.fallback();
+  await page.route("**/api/backend/inventory/products/2/adjustments", async route => {
     const payload = route.request().postDataJSON() as Record<string, unknown>;
     corrected = payload;
-    return route.fulfill({ json: { ...movement, quantityDelta: payload.quantity, unitCostSnapshot: payload.purchaseUnitCost, balanceAfter: 8, financialTransactionId: 33 } });
+    return route.fulfill({ json: { id: 87, farmProductId: 2, quantityDelta: payload.quantityDelta, balanceAfter: 8 } });
   });
 
   await page.goto("/inputs");
   await page.getByRole("button", { name: "More actions for Vaccine A" }).first().click();
   await page.getByRole("menuitem", { name: "Edit stock", exact: true }).click();
-  const selection = page.getByRole("dialog", { name: "Select stock entry" });
-  const history = selection.getByRole("region", { name: "Stock movement history" });
-  await history.getByRole("button", { name: "Edit stock" }).click();
   const dialog = page.getByRole("dialog", { name: "Edit stock" });
-  await dialog.getByLabel("Quantity").fill("8");
-  await dialog.getByLabel("Price per unit").fill("12");
+  await expect(dialog.getByLabel("Quantity on hand (vial)")).toHaveValue("10");
+  await dialog.getByLabel("Quantity on hand (vial)").fill("8");
   await dialog.getByRole("button", { name: "Save changes" }).click();
 
   await expect(dialog).toBeHidden();
-  expect(corrected).toMatchObject({ quantity: 8, purchaseUnitCost: 12, freeOfCharge: false, notes: "Original purchase" });
-  await selection.getByRole("button", { name: "Close" }).click();
+  expect(corrected).toMatchObject({ quantityDelta: -2, reason: "Stock count correction" });
   await expect(page.getByRole("tab", { name: "Inventory" })).toHaveAttribute("aria-selected", "true");
   await page.getByRole("tab", { name: /History/ }).click();
   await page.getByRole("button", { name: "Stock movements" }).click();

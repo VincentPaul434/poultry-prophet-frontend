@@ -10,7 +10,6 @@ import { useAdjustInventory, useCreateFarmProduct, useFarmProducts, usePendingIn
 import type { CreateFarmProductRequest, FarmProduct, InputProductType, InventoryAdjustmentRequest, StockInRequest, UpdateFarmProductRequest } from "@/lib/types";
 import { ManagerIntentRecovery, useManagerIntentRecovery } from "@/components/manager-intent-recovery";
 import { StockConfirmationNotice } from "@/components/stock-confirmation-notice";
-import { StockMovementHistory } from "@/components/stock-movement-history";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -57,6 +56,8 @@ export function InventoryManagerPanel({ onViewStockHistory }: { onViewStockHisto
   const [showCreate, setShowCreate] = useState(false);
   const [showStock, setShowStock] = useState(false);
   const [editStockProduct, setEditStockProduct] = useState<FarmProduct | null>(null);
+  const [editStockQuantity, setEditStockQuantity] = useState("");
+  const [editStockError, setEditStockError] = useState("");
   const [type, setType] = useState<InputProductType>("MEDICINE");
   const [brand, setBrand] = useState("");
   const [name, setName] = useState("");
@@ -201,7 +202,7 @@ export function InventoryManagerPanel({ onViewStockHistory }: { onViewStockHisto
           <Plus className="size-4" aria-hidden="true" />
           {displayText("Add stock")}
         </DropdownMenuItem>
-        <DropdownMenuItem className="min-h-11" onClick={() => setEditStockProduct(item)}>
+        <DropdownMenuItem className="min-h-11" onClick={() => { setEditStockProduct(item); setEditStockQuantity(String(item.stockOnHand)); setEditStockError(""); }}>
           <Pencil className="size-4" aria-hidden="true" />
           {displayText("Edit stock")}
         </DropdownMenuItem>
@@ -218,13 +219,31 @@ export function InventoryManagerPanel({ onViewStockHistory }: { onViewStockHisto
       <Button type="button" variant="outline" size="sm" className="min-h-11 w-full rounded-md px-3 sm:w-auto sm:min-w-36" disabled={!productRecovery.ready || productRecovery.intents.length > 0} onClick={() => { setProductError(""); setShowCreate(true); }}><Plus className="size-4" />{displayText("Add product")}</Button>
     </div>
     <StockConfirmationNotice products={products ?? []} />
-    <Dialog open={editStockProduct != null} onOpenChange={(open) => { if (!open) setEditStockProduct(null); }}>
+    <Dialog open={editStockProduct != null} onOpenChange={(open) => { if (!open && !adjust.isPending) setEditStockProduct(null); }}>
       <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-lg">
         <DialogHeader>
-          <DialogTitle>{displayText("Select stock entry")}</DialogTitle>
-          <DialogDescription>{editStockProduct?.brandName} · {displayText("Choose a stock addition to edit.")}</DialogDescription>
+          <DialogTitle>{displayText("Edit stock")}</DialogTitle>
+          <DialogDescription>{editStockProduct?.brandName} · {displayText("Enter the quantity currently on hand.")}</DialogDescription>
         </DialogHeader>
-        {editStockProduct && <StockMovementHistory initialProductId={editStockProduct.id} editable />}
+        <form id="edit-stock-count-form" className="space-y-4" onSubmit={async (event) => {
+          event.preventDefault();
+          if (!editStockProduct) return;
+          const quantity = Number(editStockQuantity);
+          const delta = Math.round((quantity - Number(editStockProduct.stockOnHand)) * 1000) / 1000;
+          if (!Number.isFinite(quantity) || quantity < 0 || (editStockProduct.allowFractionalQuantity === false && !Number.isInteger(quantity))) { setEditStockError(displayText("Enter a valid stock quantity.")); return; }
+          if (delta === 0) { setEditStockProduct(null); return; }
+          if (!adjustmentRecovery.ready || adjustmentRecovery.intents.some((intent) => intent.targetId === String(editStockProduct.id))) { setEditStockError(displayText("Review the previous request before saving another.")); return; }
+          setEditStockError("");
+          try {
+            await adjust.mutateAsync({ productId: editStockProduct.id, body: { quantityDelta: delta, reason: "Stock count correction" } });
+            setEditStockProduct(null);
+            toast.success(displayText("Stock updated."));
+          } catch { setEditStockError(displayText("Could not save the stock changes. Check the details and try again.")); }
+        }}>
+          <div className="space-y-1.5"><Label htmlFor="edit-stock-on-hand">{displayText("Quantity on hand")} ({editStockProduct?.stockUnit})</Label><Input id="edit-stock-on-hand" required type="number" min="0" step={editStockProduct?.allowFractionalQuantity === false ? "1" : "0.001"} value={editStockQuantity} onChange={(event) => setEditStockQuantity(event.target.value)} /></div>
+          {editStockError && <p role="alert" className="text-sm text-destructive">{editStockError}</p>}
+        </form>
+        <DialogFooter><Button type="button" variant="outline" disabled={adjust.isPending} onClick={() => setEditStockProduct(null)}>{displayText("Cancel")}</Button><Button type="submit" form="edit-stock-count-form" disabled={adjust.isPending || !adjustmentRecovery.ready}>{adjust.isPending ? <Loader2 className="animate-spin" /> : <Save className="size-4" />} {displayText("Save changes")}</Button></DialogFooter>
       </DialogContent>
     </Dialog>
     <ManagerIntentRecovery intents={productRecovery.intents} ready={productRecovery.ready} isError={productRecovery.isError} busy={createProduct.isPending} describe={(intent) => `${intent.payload.brandName} · ${intent.payload.openingQuantity ?? 0} ${intent.payload.stockUnit} · ${displayText("Price per unit")} ${intent.payload.openingUnitCost ?? "—"}`} retry={(intent) => createProduct.mutateAsync(intent.payload)} />
