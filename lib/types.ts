@@ -391,6 +391,7 @@ export interface FarmProduct {
   allowFractionalQuantity: boolean;
   active: boolean;
   demoStockHistory?: boolean;
+  hasStockAdded?: boolean;
   /** Client-only indicators: confirmed stock may not reflect local pending use. */
   stockIsCached?: boolean;
   hasPendingInventoryUse?: boolean;
@@ -440,6 +441,9 @@ export interface UpdateStockMovementRequest {
 export interface InventoryAdjustmentRequest {
   quantityDelta: number;
   reason: string;
+  correctedUnitCost?: number;
+  expectedStockOnHand?: number;
+  expectedUnitCost?: number | null;
   occurredOn?: string | null;
   operationId?: string;
 }

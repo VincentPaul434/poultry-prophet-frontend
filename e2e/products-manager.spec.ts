@@ -211,7 +211,7 @@ test("refreshes the displayed stock after an addition without a manual reload", 
 test("manager can edit product details after an accidental submission", async ({ page }) => {
   await mockManagerBackend(page);
   let updated: Record<string, unknown> | null = null;
-  const product = { id: 2, brandName: "Vaccine A", productType: "VACCINE", stockUnit: "vial", stockOnHand: 10, active: true, allowFractionalQuantity: false, lowStock: false };
+  const product = { id: 2, brandName: "Vaccine A", productType: "VACCINE", stockUnit: "vial", stockOnHand: 10, averageUnitCost: 10, active: true, allowFractionalQuantity: false, lowStock: false };
   await page.route("**/api/backend/inventory/products?*", route => route.fulfill({ json: [product] }));
   await page.route("**/api/backend/inventory/movements/page?*", route => route.fulfill({ json: { items: [], page: 0, size: 20, totalItems: 0, totalPages: 0, hasPrevious: false, hasNext: false } }));
   await page.route("**/api/backend/inventory/products/2", async route => {
@@ -236,8 +236,9 @@ test("manager can edit product details after an accidental submission", async ({
 test("manager can edit the stock count directly from inventory", async ({ page }) => {
   await mockManagerBackend(page);
   let corrected: Record<string, unknown> | null = null;
-  const product = { id: 2, brandName: "Vaccine A", productType: "VACCINE", stockUnit: "vial", stockOnHand: 10, active: true, allowFractionalQuantity: false, lowStock: false };
+  const product = { id: 2, brandName: "Vaccine A", productType: "VACCINE", stockUnit: "vial", stockOnHand: 10, averageUnitCost: 10, active: true, allowFractionalQuantity: false, lowStock: false, hasStockAdded: true };
   await page.route("**/api/backend/inventory/products?*", route => route.fulfill({ json: [product] }));
+  await page.route("**/api/backend/inventory/movements/page?*", route => route.fulfill({ json: { items: [], page: 0, size: 20, totalItems: 0, totalPages: 0, hasPrevious: false, hasNext: false } }));
   await page.route("**/api/backend/inventory/products/2/adjustments", async route => {
     const payload = route.request().postDataJSON() as Record<string, unknown>;
     corrected = payload;
@@ -250,14 +251,31 @@ test("manager can edit the stock count directly from inventory", async ({ page }
   const dialog = page.getByRole("dialog", { name: "Edit stock" });
   await expect(dialog.getByLabel("Quantity on hand (vial)")).toHaveValue("10");
   await dialog.getByLabel("Quantity on hand (vial)").fill("8");
+  await dialog.getByLabel("Average cost per unit").fill("12");
   await dialog.getByRole("button", { name: "Save changes" }).click();
 
   await expect(dialog).toBeHidden();
-  expect(corrected).toMatchObject({ quantityDelta: -2, reason: "Stock count correction" });
+  expect(corrected).toMatchObject({ quantityDelta: -2, correctedUnitCost: 12, expectedStockOnHand: 10, expectedUnitCost: 10, reason: "Stock count and cost correction" });
   await expect(page.getByRole("tab", { name: "Inventory" })).toHaveAttribute("aria-selected", "true");
   await page.getByRole("tab", { name: /History/ }).click();
   await page.getByRole("button", { name: "Stock movements" }).click();
   await expect(page.getByRole("region", { name: "Stock movement history" }).getByRole("button", { name: "Edit stock" })).toHaveCount(0);
+});
+
+test("stock must be added before it can be edited", async ({ page }) => {
+  await mockManagerBackend(page);
+  await page.route("**/api/backend/inventory/products?*", route => route.fulfill({ json: [
+    { id: 1, brandName: "New product", productType: "FEED", stockUnit: "bag", stockOnHand: 0, active: true, lowStock: false, hasStockAdded: false },
+    { id: 2, brandName: "Previously stocked", productType: "FEED", stockUnit: "bag", stockOnHand: 0, active: true, lowStock: false, hasStockAdded: true },
+  ] }));
+  await page.goto("/inputs");
+  await page.getByRole("button", { name: "More actions for New product" }).first().click();
+  await expect(page.getByRole("menuitem", { name: "Edit stock", exact: true })).toBeDisabled();
+  await expect(page.getByText("Add stock before editing it.")).toBeVisible();
+  await expect(page.getByRole("menuitem", { name: "Add stock", exact: true })).toBeEnabled();
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "More actions for Previously stocked" }).first().click();
+  await expect(page.getByRole("menu", { name: "Actions for Previously stocked" }).getByRole("menuitem", { name: "Edit stock", exact: true })).toBeEnabled();
 });
 
 test("manager sets a low-stock threshold for an existing product", async ({ page }) => {

@@ -21,6 +21,7 @@ const MOVEMENT_LABELS: Record<string, string> = {
   USAGE: "Product used",
   ADJUSTMENT_IN: "Stock adjustment",
   ADJUSTMENT_OUT: "Stock adjustment",
+  STOCK_CORRECTION: "Stock correction",
   DAMAGED_OR_EXPIRED: "Damaged or expired",
   RETURN_TO_STOCK: "Returned to stock",
   REVERSAL: "Stock reversal",

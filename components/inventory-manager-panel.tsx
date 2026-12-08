@@ -57,6 +57,7 @@ export function InventoryManagerPanel({ onViewStockHistory }: { onViewStockHisto
   const [showStock, setShowStock] = useState(false);
   const [editStockProduct, setEditStockProduct] = useState<FarmProduct | null>(null);
   const [editStockQuantity, setEditStockQuantity] = useState("");
+  const [editStockCost, setEditStockCost] = useState("");
   const [editStockError, setEditStockError] = useState("");
   const [type, setType] = useState<InputProductType>("MEDICINE");
   const [brand, setBrand] = useState("");
@@ -202,10 +203,12 @@ export function InventoryManagerPanel({ onViewStockHistory }: { onViewStockHisto
           <Plus className="size-4" aria-hidden="true" />
           {displayText("Add stock")}
         </DropdownMenuItem>
-        <DropdownMenuItem className="min-h-11" onClick={() => { setEditStockProduct(item); setEditStockQuantity(String(item.stockOnHand)); setEditStockError(""); }}>
+        <DropdownMenuItem className="min-h-11" disabled={item.hasStockAdded !== true} onClick={() => { setEditStockProduct(item); setEditStockQuantity(String(item.stockOnHand)); setEditStockCost(item.averageUnitCost == null ? "" : String(item.averageUnitCost)); setEditStockError(""); }}>
           <Pencil className="size-4" aria-hidden="true" />
           {displayText("Edit stock")}
         </DropdownMenuItem>
+        {item.hasStockAdded === false && <p className="px-2 pb-2 text-xs text-muted-foreground">{displayText("Add stock before editing it.")}</p>}
+        {item.hasStockAdded == null && <p className="px-2 pb-2 text-xs text-muted-foreground">{displayText("Stock history is unavailable. Try again when connected.")}</p>}
         <DropdownMenuItem className="min-h-11" onClick={() => onViewStockHistory(item.id)}>
           {displayText("View stock history")}
         </DropdownMenuItem>
@@ -230,17 +233,20 @@ export function InventoryManagerPanel({ onViewStockHistory }: { onViewStockHisto
           if (!editStockProduct) return;
           const quantity = Number(editStockQuantity);
           const delta = Math.round((quantity - Number(editStockProduct.stockOnHand)) * 1000) / 1000;
+          const costChanged = editStockCost.trim() !== "" && (editStockProduct.averageUnitCost == null || Number(editStockCost) !== Number(editStockProduct.averageUnitCost));
           if (!Number.isFinite(quantity) || quantity < 0 || (editStockProduct.allowFractionalQuantity === false && !Number.isInteger(quantity))) { setEditStockError(displayText("Enter a valid stock quantity.")); return; }
-          if (delta === 0) { setEditStockProduct(null); return; }
+          if (costChanged && quantity <= 0) { setEditStockError(displayText("Stock must be greater than zero to set a cost.")); return; }
+          if (delta === 0 && !costChanged) { setEditStockProduct(null); return; }
           if (!adjustmentRecovery.ready || adjustmentRecovery.intents.some((intent) => intent.targetId === String(editStockProduct.id))) { setEditStockError(displayText("Review the previous request before saving another.")); return; }
           setEditStockError("");
           try {
-            await adjust.mutateAsync({ productId: editStockProduct.id, body: { quantityDelta: delta, reason: "Stock count correction" } });
+            await adjust.mutateAsync({ productId: editStockProduct.id, body: { quantityDelta: delta, reason: costChanged ? "Stock count and cost correction" : "Stock count correction", ...(costChanged ? { correctedUnitCost: Number(editStockCost), expectedStockOnHand: Number(editStockProduct.stockOnHand), expectedUnitCost: editStockProduct.averageUnitCost == null ? null : Number(editStockProduct.averageUnitCost) } : {}) } });
             setEditStockProduct(null);
             toast.success(displayText("Stock updated."));
           } catch { setEditStockError(displayText("Could not save the stock changes. Check the details and try again.")); }
         }}>
           <div className="space-y-1.5"><Label htmlFor="edit-stock-on-hand">{displayText("Quantity on hand")} ({editStockProduct?.stockUnit})</Label><Input id="edit-stock-on-hand" required type="number" min="0" step={editStockProduct?.allowFractionalQuantity === false ? "1" : "0.001"} value={editStockQuantity} onChange={(event) => setEditStockQuantity(event.target.value)} /></div>
+          <div className="space-y-1.5"><Label htmlFor="edit-stock-average-cost">{displayText("Average cost per unit")}</Label><Input id="edit-stock-average-cost" required={editStockProduct?.averageUnitCost != null} type="number" min="0" step="0.000001" inputMode="decimal" value={editStockCost} onChange={(event) => setEditStockCost(event.target.value)} /><p className="text-xs text-muted-foreground">{displayText("Corrects the value of stock on hand. Past purchase expenses stay unchanged.")}</p></div>
           {editStockError && <p role="alert" className="text-sm text-destructive">{editStockError}</p>}
         </form>
         <DialogFooter><Button type="button" variant="outline" disabled={adjust.isPending} onClick={() => setEditStockProduct(null)}>{displayText("Cancel")}</Button><Button type="submit" form="edit-stock-count-form" disabled={adjust.isPending || !adjustmentRecovery.ready}>{adjust.isPending ? <Loader2 className="animate-spin" /> : <Save className="size-4" />} {displayText("Save changes")}</Button></DialogFooter>
